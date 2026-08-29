@@ -91,13 +91,38 @@ if(COMMAND canmatik_assert_portable)
     )
 endif()
 
-# --- mx5rw CLI (read / write / probe / erase / key) ------------------------
-# Dispatches to cmd_read (attack.cpp), cmd_write (mx5write/main.cpp) and cmd_key
-# (keycmd.cpp), so the whole NC cycle is one tool. Needs a J2534 platform: under
-# CANmatik that is canmatik_platform (auto-detected); standalone, set
-# -DMX5RW_PLATFORM_TARGET=<your J2534 provider lib>.
+# --- J2534 platform provider -----------------------------------------------
+# The CLI needs a J2534 transport. Order of preference:
+#   1. A host-provided target (CANmatik's canmatik_platform), auto-detected.
+#   2. -DMX5RW_PLATFORM_TARGET=<lib> supplied by whoever builds this.
+#   3. Windows default: the bundled direct J2534 platform under platform/win32
+#      (cansdk + Win32 only; logging stubbed via platform/compat). It is the
+#      32-bit direct path — no 64-bit bridge/surrogate — so a 64-bit CLI still
+#      needs an external MX5RW_PLATFORM_TARGET.
 if(NOT DEFINED MX5RW_PLATFORM_TARGET AND TARGET canmatik_platform)
     set(MX5RW_PLATFORM_TARGET canmatik_platform)
+endif()
+if(NOT MX5RW_PLATFORM_TARGET AND WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+    add_library(mx5rw_platform STATIC
+        platform/win32/j2534_dll_loader.cpp
+        platform/win32/registry_scanner.cpp
+        platform/win32/j2534_provider.cpp
+        platform/win32/j2534_channel.cpp
+    )
+    # PUBLIC: the repo root, so the CLI's "platform/win32/*.h" includes resolve,
+    # and platform/compat/ (the tinylog-free "core/*.h" / "transport/*.h" shims
+    # the vendored platform headers and .cpp files include) — the CLI sources
+    # need it too, since j2534_provider.h etc. re-expose "transport/*.h".
+    target_include_directories(mx5rw_platform PUBLIC
+        "${MX5RW_ROOT}"
+        "${MX5RW_ROOT}/platform/compat")
+    target_link_libraries(mx5rw_platform PUBLIC cansdk)
+    target_compile_features(mx5rw_platform PUBLIC cxx_std_20)
+    set(MX5RW_PLATFORM_TARGET mx5rw_platform)
+    message(STATUS "mx5rw: using the bundled 32-bit J2534 platform (Windows default)")
+elseif(NOT MX5RW_PLATFORM_TARGET AND WIN32)
+    message(STATUS "mx5rw: the bundled J2534 platform is 32-bit only; "
+                   "for a 64-bit CLI set MX5RW_PLATFORM_TARGET")
 endif()
 
 if(MX5RW_PLATFORM_TARGET AND TARGET ${MX5RW_PLATFORM_TARGET})
