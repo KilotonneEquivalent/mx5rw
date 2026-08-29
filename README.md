@@ -26,32 +26,33 @@ lives in CANmatik under `src/mx5/` (core), `src/mx5rw/` (CLI) and `firmware/nc_s
   mx5rw reset-key --image R --out O
   ```
 
-## Extraction plan
+## Extraction plan / status
 
 cansdk extracted trivially (zero reverse deps, standalone CMake). mx5rw is more
-entangled; the clean sequence is:
+entangled. The decoupling is **done in CANmatik** (each step build-verified, full
+suite green); only the physical move remains.
 
-1. **Foundation glue → cansdk.** The core includes `core/result.h`,
-   `core/sdk_compat.h`, `transport/channel.h` — all thin shims over cansdk
-   (`Result`, `IChannel` already live there). Point the core at `<cansdk/...>`
-   directly (or vendor the tiny `sdk_compat` bridge) so mx5rw needs only cansdk.
-2. **Session → mx5rw core.** The CLI's `write` uses `Mx5Session`, today in
-   `mx5studio`. It is decoupled from the editor already (logging is a `LogFn`
-   callback; `Severity`/`Progress` are one header) — move `session`,
-   `capturing_channel`, `progress` into the mx5rw core. `mx5studio` then consumes
-   the session from mx5rw (it already links the core).
-3. **Transport.** The CLI needs a J2534 `IDeviceProvider`. Keep it host-injected
-   (CANmatik provides `canmatik_platform`) for the submodule build; a standalone
-   build vendors its own transport.
-4. **Move + submodule.** Move `src/mx5/{write,rom,flash,plan,storage,security,
-   model,readfast}`, `nc_keygen.h`, `src/mx5rw/*`, `firmware/nc_sbl/`,
-   `assets/mx5/nc_sbl.bin` here with a CMake building `mx5rw` (lib) + `mx5rw_cli`;
-   in CANmatik replace them with this submodule at a stable path and
-   `add_subdirectory` it. CANmatik's editor (`mx5`) keeps using the core headers
-   from the submodule.
-
-Steps 1–2 are each a focused, build-verified refactor; 4 is mechanical once they
-land.
+1. ✅ **Foundation glue → cansdk** *(CANmatik `0a3aa9b`)*. The core included
+   CANmatik's `core/result.h` / `transport/channel.h` shims (thin wrappers over
+   cansdk). It now uses a local `mx5/mx5_sdk.h` bridge instead, so it depends only
+   on cansdk. That bridge travels here.
+2. ✅ **Session → mx5rw core** *(CANmatik `8592e5a`)*. `Mx5Session`,
+   `CapturingChannel`, `progress` moved from `mx5studio` into the mx5rw library
+   (`src/mx5rw/`). `mx5studio` now gets the session transitively; the GUI is
+   unchanged.
+3. ✅ **Transport host-injected**. The mx5rw library depends only on the abstract
+   `IDeviceProvider`; the concrete J2534 provider is wired in by the CLIs
+   (`canmatik_platform`), not the core.
+4. ⬜ **Move + submodule** *(remaining, mechanical)*. Move here: `src/mx5/{write,
+   rom,flash,plan,storage,security,model,readfast}` + `mx5_sdk.h` + `nc_keygen.h`,
+   `src/mx5rw/*`, `src/mx5write/{main,standalone}.cpp`, `src/mx5read/{main,attack}`,
+   `firmware/nc_sbl/`, `assets/mx5/nc_sbl.bin`, `tools/embed_binary.py`; keep the
+   `mx5/`, `mx5rw/` include prefixes so CANmatik's includes don't change. Small
+   remaining glue to resolve: `core/paths.h`, `core/result.h`, and the J2534
+   `platform/win32/*` the CLI needs (host-provided when built as a submodule;
+   vendored for a standalone build). Then in CANmatik replace them with this
+   submodule + `add_subdirectory`; the editor (`mx5`) keeps using the core headers
+   from here.
 
 ## Layout (target)
 
