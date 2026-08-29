@@ -23,8 +23,7 @@
 #include <string>
 #include <vector>
 
-#include "core/result.h"
-#include "mx5/mx5_sdk.h"
+#include "mx5/mx5_sdk.h" // cansdk bridge (Result, IChannel…); self-contained, no CANmatik glue
 
 namespace canmatik::mx5studio
 {

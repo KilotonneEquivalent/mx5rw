@@ -1,15 +1,15 @@
-# NC read-SBL — our own SH-2 flash loader (clean-room)
+# Secondary Boot Loader for Mazda MX 5 NC
 
-Our own Secondary Boot Loader for the Mazda MX-5 NC PCM (Renesas SH7058,
-SH-2E, big-endian), built with the miatacc `sh2eb-elf` toolchain. It ships **no
-Denso/romdrop bytes** — it implements the Renesas-documented SH7058 F-ZTAT
-method and a host↔SBL protocol of our own design.
 
-- Flash method (erase/program registers): [../../docs/mx5-flash-loader-anatomy.md](../../docs/mx5-flash-loader-anatomy.md)
-- Entry/init/CAN comms facts: [../../docs/mx5-sbl-comms-anatomy.md](../../docs/mx5-sbl-comms-anatomy.md)
-- Plan and rationale: [../../specs/016-nc-flash-loader/](../../specs/016-nc-flash-loader/spec.md)
+Secondary Boot Loader for the Mazda MX5 NC ECU (Renesas SH7058 MCU)
 
-## Read-first bring-up
+You need GNU sh2eb-elf toolchain to actually build it.
+
+This bootloader implements the Renesas-documented SH7058 F-ZTAT method and a host <=> SBL protocol of my own design.
+For ore information read FLAH.md and CAN.md
+
+
+## bring-up
 
 The loader is brought up **read-only first** (spec 016, Milestone A). A read SBL
 exercises the whole harness — toolchain, upload into RAM, entry, init, CAN, the

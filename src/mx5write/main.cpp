@@ -26,7 +26,7 @@
 #include "mx5/mx5_rom.h"
 #include "mx5rw/progress.h"
 #include "mx5rw/session.h"
-#include "transport/device_provider.h"
+#include "mx5/mx5_sdk.h" // cansdk bridge (IDeviceProvider); self-contained, no CANmatik glue
 
 #ifdef _WIN32
 #if defined(_WIN64) || defined(__x86_64__)

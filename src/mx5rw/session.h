@@ -13,7 +13,6 @@
 #include <string>
 #include <vector>
 
-#include "core/result.h"
 #include "mx5/mx5_model.h"
 #include "mx5/mx5_write.h"
 #include "mx5rw/progress.h"
