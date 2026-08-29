@@ -138,8 +138,8 @@ if(MX5RW_PLATFORM_TARGET AND TARGET ${MX5RW_PLATFORM_TARGET})
     add_executable(mx5rw_cli
         src/mx5rw/main.cpp
         src/mx5rw/keycmd.cpp
-        src/mx5write/main.cpp   # cmd_write
-        src/mx5read/attack.cpp  # cmd_read
+        src/mx5rw/write_cli.cpp   # cmd_write
+        src/mx5rw/read_cli.cpp  # cmd_read
     )
     set_target_properties(mx5rw_cli PROPERTIES OUTPUT_NAME mx5rw)
     target_compile_features(mx5rw_cli PRIVATE cxx_std_20)

@@ -1,14 +1,5 @@
 #pragma once
 
-/// @file session.h
-/// Mx5Session — the vehicle-side workflow: find an adapter, connect, read the
-/// ROM. UI-free, transport-agnostic (the front-end injects an `IDeviceProvider`,
-/// e.g. J2534 on Windows or a native USB-CAN provider), and headlessly testable.
-///
-/// Long operations are synchronous with a `ProgressFn` (return false to cancel);
-/// the caller owns threading. Provider exceptions are converted to `Result`, so
-/// this layer never throws at its callers.
-
 #include <memory>
 #include <string>
 #include <vector>

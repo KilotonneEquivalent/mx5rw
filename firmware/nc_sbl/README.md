@@ -1,60 +1,39 @@
 # Secondary Boot Loader for Mazda MX 5 NC
 
 
-Secondary Boot Loader for the Mazda MX5 NC ECU (Renesas SH7058 MCU)
+Flash-resident Secondary Boot Loader (SBL) for the Mazda MX5 NC ECU (Renesas SH7058 MCU)
 
-You need GNU sh2eb-elf toolchain to actually build it.
+You need GNU sh2eb-elf toolchain to actually build it, but I doubt you need.    l
 
-This bootloader implements the Renesas-documented SH7058 F-ZTAT method and a host <=> SBL protocol of my own design.
-For ore information read FLAH.md and CAN.md
+This bootloader implements the Renesas-documented SH7058 F-ZTAT method.
+And a host <==> SBL protocol of my own design (more logs for debug).
+For more information read FLAH.md and CAN.md
 
+## What it does
 
-## bring-up
-
-The loader is brought up **read-only first** (spec 016, Milestone A). A read SBL
-exercises the whole harness — toolchain, upload into RAM, entry, init, CAN, the
-handshake, ISO-TP streaming — but performs **no erase and no program**, so it
-cannot brick the ECU, and it validates against a perfect oracle: the byte-perfect
-1 MB `23` read we already hold. Only once the read SBL streams flash back
-byte-identical do we add the two F-ZTAT operations (Milestone B).
+To write a NAND flash memory you first need to erase it by design.
+So SBL was created exactly for this task: it is uploaded first into RAM, executea entry, init, inits CAN, 
+does the handshake, erases and ISO-TP streams firmware blocks.
 
 ## Files
 
 | File | Role |
 |---|---|
-| `start.S` | Entry stub. `_start` at **offset 0** (the PCM jumps to the first byte): set SP, mask interrupts, clear `.bss`, `jsr sbl_main`. |
-| `io.h` | MMIO helpers + the SH7058 register/mailbox map (HCAN2, WDT, flash) — every address anchored to the disassembly evidence. |
+| `start.S` | `_start` at **offset 0** (the CPU jumps to the first byte): set SP, mask interrupts, clear `.bss`, `jsr sbl_main` |
+| `io.h` | MMIO helpers + the SH7058 register/mailbox map (HCAN2, WDT, flash) |
 | `sbl.c` | The read loader: WDT service, HCAN2 RX/TX (mailbox 14/15), ISO-TP send incl. **multi-frame TX** (the piece the write loader lacks), and the read-request dispatch that streams flash back. |
 | `sbl.ld` | Linker script — everything at `0xFFFF8000`, `.text.start` first so entry == offset 0. |
 | `build.sh` | Cross-build to a raw binary; asserts entry/`_start` == `0xFFFF8000`. |
 
-## Read protocol (our own, host ↔ SBL; IDs 0x7E0→0x7E8 inherited)
+## CAN protocol (IDs 0x7E0/0x7E8)
 
-- **Request** (ISO-TP Single Frame): `23 AA AA AA AA LL LL` — SID `0x23`, 32-bit
-  big-endian address, 16-bit big-endian length (≤ `0xFFE`, the ISO-TP message cap).
-- **Response**: `0x63` then `LL` flash bytes, as ISO-TP — a Single Frame, or a
-  First-Frame + Consecutive-Frames stream (STmin/BS 0) for larger reads.
-- **Error**: `7F 23 NRC` — `0x31` requestOutOfRange, `0x11` serviceNotSupported.
+### Read
 
-The host issues sequential requests across `0x00000`–`0xFFFFF` (e.g. `0x400`/`0x800`
-per message) and concatenates the responses; the result is diffed byte-for-byte
-against the known-good `23` read. No erase, no program — non-destructive.
+### Write
 
 ## Build
 
-miatacc is a Linux toolchain — build in WSL:
-
-```
-PATH="$HOME/x-tools/miatacc/bin:$PATH" bash firmware/nc_sbl/build.sh
-# -> firmware/nc_sbl/nc_sbl.bin, with:
-# PASS  entry == _start == 0xffff8000 (offset 0 of the blob)
-```
-
-Flags: `-m2e -mb -O2 -ffreestanding -fno-builtin -nostdlib -nostartfiles`, own
-linker script, `objcopy -O binary`. `-lgcc` supplies the soft
-multiply/divide helpers SH-2 lacks (kept off the hot path where we can). The
-final redistributable blob is produced into `assets/mx5/nc_sbl.bin` by the app
-build step (spec 016 T1620); the outputs here are intermediates and gitignored.
+see BUILDING.md for information
 
 ## Memory layout (on-chip RAM 0xFFFF0000–0xFFFFBFFF)
 
@@ -64,4 +43,4 @@ build step (spec 016 T1620); the outputs here are intermediates and gitignored.
 | `0xFFFF8000–0xFFFF9FFF` | SBL code/data (8 KiB window) |
 | `0xFFFFA000` | initial stack pointer (grows down) |
 | `0xFFFFA000–0xFFFFBFFF` | receive/work buffers |
-| `0xFFFF0020` / `0xFFFF0820` | F-ZTAT program / erase routines (downloaded by the controller, Milestone B) |
+| `0xFFFF0020` / `0xFFFF0820` | F-ZTAT program / erase routines |

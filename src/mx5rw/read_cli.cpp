@@ -1,17 +1,5 @@
-// attack.cpp — mx5read's online read (connect to the ECU over J2534).
-//
-// cmd_read: connect exactly as the app does (J2534 provider -> ISO15765 channel),
-// enter the programming session, and try each candidate salt in turn — the two
-// KNOWN NC salts ("MazdA" stock, "EpSMZ" MazdaEdit/Epifan), or the single secret
-// given with --key. For each, request a fresh seed, compute the key that salt
-// yields, and send 27 02 <key>. On the first that unlocks, read the whole ROM off
-// the ECU with a progress bar and save it to a file. Stops on success or on the
-// ECU's anti-bruteforce lockout (7F 27 36/37).
-//
-// Own-ECU access only. The known-salt unlock is at most two attempts, well within
-// the lockout.
-
-#include "attack.h"
+#pragma once
+#include "read_cli.h"
 
 #include <algorithm>
 #include <chrono>
