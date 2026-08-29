@@ -450,9 +450,15 @@ Result<void> Mx5Writer::upload_loader(const std::vector<uint8_t>& sbl, const Pro
 
     // The PCM copies exactly kBootBlockSize bytes into on-chip RAM at 0xFFFF8000
     // and jumps to offset 0, so pad the loader out to that size. The entry is at
-    // offset 0; the trailing padding is never executed.
+    // offset 0; the trailing padding is never executed. 0xFF, not 0x00: diffed
+    // against romdrop's real Denso-loader upload (rom_full_write.log), the PCM's
+    // stock block-scan handler gave an early, unstable "78" pending one chunk
+    // before our real last one — a chunk that's a long run of zero padding in our
+    // blob (the real Denso loader has no such run; it's dense code throughout, so
+    // that ROM code path never gets exercised against it). 0xFF matches what
+    // unwritten flash reads as and avoids the long zero run.
     std::vector<uint8_t> blob = sbl;
-    blob.resize(kBootBlockSize, 0x00);
+    blob.resize(kBootBlockSize, 0xFF);
     // No image here (the read path uploads a read-SBL); the NC1 boot-block marker
     // is the literal "*SBL_END" the ECU keeps at 0x1F68 (spec 018).
     static const uint8_t kNc1Marker[8] = {'*', 'S', 'B', 'L', '_', 'E', 'N', 'D'};
@@ -721,7 +727,7 @@ WriteReport Mx5Writer::write_via_sbl(const std::vector<uint8_t>& image, const st
     // The loader is padded out to the boot block; the entry is at offset 0 and the
     // trailing padding is never executed.
     std::vector<uint8_t> blob = sbl;
-    blob.resize(kBootBlockSize, 0x00);
+    blob.resize(kBootBlockSize, 0xFF); // not 0x00 — see upload_loader()
     place_boot_block_marker(blob, image.data() + kSblMarkerSrc); // spec 018: last-block *SBL_END
 
     // Differential flash (GitHub #15): patch the loader's start parameter so its
@@ -881,7 +887,7 @@ WriteReport Mx5Writer::probe_program(const std::vector<uint8_t>& image, const st
     }
 
     std::vector<uint8_t> blob = sbl;
-    blob.resize(kBootBlockSize, 0x00);
+    blob.resize(kBootBlockSize, 0xFF); // not 0x00 — see upload_loader()
     place_boot_block_marker(blob, image.data() + kSblMarkerSrc); // spec 018: last-block *SBL_END
     if (!patch_sbl_start(blob, address, /*mode=*/1))
     {
@@ -990,7 +996,7 @@ WriteReport Mx5Writer::erase_block(const std::vector<uint8_t>& image, const std:
     }
 
     std::vector<uint8_t> blob = sbl;
-    blob.resize(kBootBlockSize, 0x00);
+    blob.resize(kBootBlockSize, 0xFF); // not 0x00 — see upload_loader()
     place_boot_block_marker(blob, image.data() + kSblMarkerSrc);
     if (!patch_sbl_start(blob, block, /*mode=*/2)) // SBL_MODE_ERASE
     {
