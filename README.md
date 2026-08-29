@@ -4,10 +4,9 @@ The Mazda NC (Denso SH7058) **read/write core and CLI** — unlock and read a PC
 change or reset its SecurityAccess key, and flash it, for an ECU you own.
 
 Extracted from [CANmatik](https://github.com/petrolhead-electronics/canmatik) so
-it can be shared as a submodule and eventually built standalone. **This repo is
-being populated in stages** (see *Extraction plan* below); until then, the code
-lives in CANmatik under `src/mx5/` (core), `src/mx5rw/` (CLI) and `firmware/nc_sbl/`
-(the loader).
+it can be shared as a submodule (and eventually built standalone). The sources now
+live **here**; CANmatik consumes them as a submodule, building them from this tree
+(via its `MX5RW_DIR`) with the `mx5/` and `mx5rw/` include prefixes unchanged.
 
 ## What it is
 
@@ -29,8 +28,8 @@ lives in CANmatik under `src/mx5/` (core), `src/mx5rw/` (CLI) and `firmware/nc_s
 ## Extraction plan / status
 
 cansdk extracted trivially (zero reverse deps, standalone CMake). mx5rw is more
-entangled. The decoupling is **done in CANmatik** (each step build-verified, full
-suite green); only the physical move remains.
+entangled, so the decoupling landed in CANmatik first (each step build-verified,
+full suite green) and the physical move followed. **All four steps are done.**
 
 1. ✅ **Foundation glue → cansdk** *(CANmatik `0a3aa9b`)*. The core included
    CANmatik's `core/result.h` / `transport/channel.h` shims (thin wrappers over
@@ -43,26 +42,30 @@ suite green); only the physical move remains.
 3. ✅ **Transport host-injected**. The mx5rw library depends only on the abstract
    `IDeviceProvider`; the concrete J2534 provider is wired in by the CLIs
    (`canmatik_platform`), not the core.
-4. ⬜ **Move + submodule** *(remaining, mechanical)*. Move here: `src/mx5/{write,
-   rom,flash,plan,storage,security,model,readfast}` + `mx5_sdk.h` + `nc_keygen.h`,
+4. ✅ **Move + submodule** *(CANmatik `21a5fb3`)*. Moved here: `src/mx5/{write,rom,
+   flash,plan,storage,security,model,readfast}` + `mx5_sdk.h` + `nc_keygen.h`,
    `src/mx5rw/*`, `src/mx5write/{main,standalone}.cpp`, `src/mx5read/{main,attack}`,
-   `firmware/nc_sbl/`, `assets/mx5/nc_sbl.bin`, `tools/embed_binary.py`; keep the
-   `mx5/`, `mx5rw/` include prefixes so CANmatik's includes don't change. Small
-   remaining glue to resolve: `core/paths.h`, `core/result.h`, and the J2534
-   `platform/win32/*` the CLI needs (host-provided when built as a submodule;
-   vendored for a standalone build). Then in CANmatik replace them with this
-   submodule + `add_subdirectory`; the editor (`mx5`) keeps using the core headers
-   from here.
+   `firmware/nc_sbl/`, `nc_sbl.bin` — the `mx5/` / `mx5rw/` include prefixes kept, so
+   CANmatik's includes are unchanged. CANmatik builds these from the submodule tree
+   (its `MX5RW_DIR`); the editor (`mx5`) still gets the core headers from here. The
+   `core/` + `transport/` glue and the J2534 `platform/win32/*` the CLIs need stay
+   host-provided by CANmatik (via its `src/` on the include path). Full build (GUI +
+   mx5rw/mx5read/mx5write CLIs + tests) green; suite 37,360 assertions / 491 cases.
 
-## Layout (target)
+## Layout
 
 ```
-include/ | src/        the mx5rw library (core)
-cli/                   the read/write/key CLI
-firmware/nc_sbl/       the clean-room SH-2 SBL (sh2eb-elf) + nc_sbl.bin
-third_party/cansdk     submodule
-CMakeLists.txt
+src/mx5/               the read/write core (+ mx5_sdk bridge, nc_keygen)
+src/mx5rw/             the ECU session + unified read/write/key CLI
+src/mx5read/           the unlock + ROM-read CLI
+src/mx5write/          the bench write CLI (cmd_write + standalone entry)
+firmware/nc_sbl/       the clean-room SH-2 SBL (sh2eb-elf) + build.sh
+assets/nc_sbl.bin      the pre-built loader blob
 ```
+
+Consumed by CANmatik today (it provides cansdk, the J2534 platform, and the small
+`core/`+`transport/` glue). A standalone `CMakeLists.txt` + vendored cansdk/platform
+for building this repo on its own is a future nicety, not needed for the submodule.
 
 ## Provenance / safety
 
