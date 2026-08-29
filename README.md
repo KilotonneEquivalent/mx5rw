@@ -4,9 +4,21 @@ The Mazda NC (Denso SH7058) **read/write core and CLI** — unlock and read a PC
 change or reset its SecurityAccess key, and flash it, for an ECU you own.
 
 Extracted from [CANmatik](https://github.com/petrolhead-electronics/canmatik) so
-it can be shared as a submodule (and eventually built standalone). The sources now
-live **here**; CANmatik consumes them as a submodule, building them from this tree
-(via its `MX5RW_DIR`) with the `mx5/` and `mx5rw/` include prefixes unchanged.
+it can be shared as a submodule and built on its own. CANmatik consumes this repo
+via `add_subdirectory(mx5rw)`; the same `CMakeLists.txt` also builds standalone.
+
+## Build
+
+```
+git clone --recursive <this repo>          # brings the cansdk submodule
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+Standalone this builds the **`mx5rw` library** (portable, cansdk-only). The **CLI**
+needs a J2534 platform provider, which is host-specific: under CANmatik it is picked
+up automatically (`canmatik_platform`); on its own, point `MX5RW_PLATFORM_TARGET` at
+your J2534 provider library and the CLI is built too.
 
 ## What it is
 
