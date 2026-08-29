@@ -10,6 +10,18 @@
 #error "j2534_dll_loader.h is a Windows-only header"
 #endif
 
+// Every std::min/std::max call downstream (attack.cpp, session, ...) would
+// otherwise silently break under MSVC once windows.h's min/max macros are
+// live for the rest of the translation unit — a real failure only MSVC's
+// preprocessor surfaces (MinGW's libstdc++ headers sidestep it some other
+// way, so this stayed latent until the vendored platform started building
+// under Visual Studio too).
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 
 namespace canmatik {

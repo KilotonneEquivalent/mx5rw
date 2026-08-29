@@ -1,35 +1,42 @@
 # ===========================================================================
 #  mx5rw — Mazda NC (Denso SH7058) read/write core + unified CLI
 # ===========================================================================
-#  Builds two things:
-#    * mx5rw     — the read/write library (identify, unlock, read, plan, write,
-#                  the ECU session, and the embedded clean-room loader). Depends
-#                  only on cansdk. Portable; no OS or J2534 code.
-#    * mx5rw     (executable) — the one CLI that does it all: read, write,
-#                  probe, erase, and set/reset the SecurityAccess key. Needs a
-#                  J2534 platform provider (Win32).
-#
-#  Two ways to build:
-#    * As a subproject: a host (e.g. CANmatik) add_subdirectory()s this repo and
-#      already provides cansdk, a J2534 platform target, and Python3. The CLI is
-#      built against the host's platform automatically.
-#    * Standalone: `cmake -B build && cmake --build build` builds cansdk from the
-#      bundled submodule and the mx5rw library. The CLI is built only if you
-#      point MX5RW_PLATFORM_TARGET at a J2534 provider library (the Win32 J2534
-#      stack lives in the host, not here — the library is what this repo owns).
-# ===========================================================================
 cmake_minimum_required(VERSION 3.20)
+
+# CMAKE_SOURCE_DIR/CMAKE_CURRENT_SOURCE_DIR are valid before project(), so
+# top-level-ness can be checked here — needed below, before project() runs.
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(MX5RW_TOP_LEVEL TRUE)
+else()
+    set(MX5RW_TOP_LEVEL FALSE)
+endif()
+
+# The J2534 vendor DLL is 32-bit only, so our bundled platform (below) only
+# works from a 32-bit process. A bare `cmake -B build` on Windows defaults to
+# the Visual Studio x64 generator, which would silently build the library only
+# — not "Windows default". When we're top-level (standalone; a host project's
+# own project() call has already fixed the generator/platform by the time we
+# get here) and nothing chose an architecture yet, default a Visual Studio
+# generator to Win32. Must happen before project(); harmless for generators
+# that ignore CMAKE_GENERATOR_PLATFORM (Ninja, Makefiles) since it's only set
+# when CMAKE_GENERATOR is already a VS one.
+if(MX5RW_TOP_LEVEL AND CMAKE_HOST_WIN32 AND NOT CMAKE_GENERATOR_PLATFORM
+   AND CMAKE_GENERATOR MATCHES "Visual Studio")
+    # CACHE, not a plain set(): `cmake --build` (no -A at generate time) reads
+    # the CMAKE_GENERATOR_PLATFORM cache entry to pick which platform to hand
+    # MSBuild. A plain set() steers generation (right toolset, Win32-only .sln)
+    # but leaves that cache entry empty, so `cmake --build` still guesses the
+    # host's native x64 and fails ("doesn't contain ... Release|x64").
+    set(CMAKE_GENERATOR_PLATFORM Win32 CACHE STRING "" FORCE)
+endif()
+
 project(mx5rw LANGUAGES CXX)
 
 set(MX5RW_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # PROJECT_IS_TOP_LEVEL exists from CMake 3.21; derive it for older CMake.
 if(NOT DEFINED PROJECT_IS_TOP_LEVEL)
-    if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-        set(PROJECT_IS_TOP_LEVEL TRUE)
-    else()
-        set(PROJECT_IS_TOP_LEVEL FALSE)
-    endif()
+    set(PROJECT_IS_TOP_LEVEL ${MX5RW_TOP_LEVEL})
 endif()
 
 # --- Dependencies the host may already provide -----------------------------
@@ -136,7 +143,10 @@ if(MX5RW_PLATFORM_TARGET AND TARGET ${MX5RW_PLATFORM_TARGET})
     )
     set_target_properties(mx5rw_cli PROPERTIES OUTPUT_NAME mx5rw)
     target_compile_features(mx5rw_cli PRIVATE cxx_std_20)
-    target_compile_options(mx5rw_cli PRIVATE -Wno-unknown-pragmas) # attack.cpp's #pragma omp
+    # attack.cpp's #pragma omp is a harmless no-op without -fopenmp; silence the
+    # unknown-pragma warning on the compilers where that's a warning at all.
+    target_compile_options(mx5rw_cli PRIVATE
+        $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wno-unknown-pragmas>)
     # The platform target PUBLIC-exports the host include root, so the CLI's
     # platform/win32/*.h includes resolve through the link.
     target_link_libraries(mx5rw_cli PRIVATE mx5rw ${MX5RW_PLATFORM_TARGET})
