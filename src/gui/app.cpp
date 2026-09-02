@@ -1,14 +1,13 @@
 /*
- * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Pugnator <ookami@mail.ru>
- *
- * Free for any noncommercial purpose. Commercial use requires a separate
- * licence: contact ookami@mail.ru. See LICENSE.
+ * See LICENSE.
  */
 
 #include "gui/app.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -807,9 +806,20 @@ void App::draw_device_panel()
     ImGui::TextDisabled("%s", provider_note_.c_str());
 
     ImGui::BeginDisabled(busy_.load());
+    // Refresh sits beside the picker and must stay reachable when the list is
+    // empty - that is exactly when it is needed.
+    const float refresh_w = ImGui::CalcTextSize(tr("ecu.refresh")).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    const float picker_w = ImGui::GetContentRegionAvail().x - refresh_w - ImGui::GetStyle().ItemSpacing.x;
+
+    ImGui::TextUnformatted(tr("ecu.adapter"));
     if (devices_.empty())
     {
-        ImGui::TextDisabled("%s", tr("ecu.none"));
+        ImGui::BeginDisabled(true);
+        ImGui::SetNextItemWidth(picker_w);
+        int none = 0;
+        const char* empty[] = {tr("ecu.none")};
+        ImGui::Combo("##adapter", &none, empty, 1);
+        ImGui::EndDisabled();
     }
     else
     {
@@ -819,8 +829,8 @@ void App::draw_device_panel()
         {
             names.push_back(d.name.c_str());
         }
-        ImGui::SetNextItemWidth(280);
-        ImGui::Combo(tr("ecu.adapter"), &device_, names.data(), static_cast<int>(names.size()));
+        ImGui::SetNextItemWidth(picker_w);
+        ImGui::Combo("##adapter", &device_, names.data(), static_cast<int>(names.size()));
     }
     ImGui::SameLine();
     if (ImGui::Button(tr("ecu.refresh")))
@@ -828,14 +838,15 @@ void App::draw_device_panel()
         refresh_devices();
     }
 
-    ImGui::SetNextItemWidth(280);
-    ImGui::InputText(tr("ecu.password"), ecu_salt_, sizeof(ecu_salt_));
+    ImGui::TextUnformatted(tr("ecu.password"));
     ImGui::SameLine();
     ImGui::TextDisabled("(?)");
     if (ImGui::IsItemHovered())
     {
         ImGui::SetTooltip("%s", tr("ecu.password.help"));
     }
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+    ImGui::InputText("##ecupassword", ecu_salt_, sizeof(ecu_salt_));
     ImGui::EndDisabled();
 }
 
@@ -885,40 +896,53 @@ void App::draw_actions_panel()
     const bool idle = !busy_.load();
     const bool have_rom = rom_.size() == canmatik::mx5::kNcRomSize;
 
+    // Widths are relative: a translated label is a different length in every
+    // language, and fixed pixels clipped the Russian buttons.
+    const float full = ImGui::GetContentRegionAvail().x;
+    const float half = (full - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+
     ImGui::SeparatorText(tr("tools.header"));
     ImGui::BeginDisabled(!idle || rom_.empty());
-    if (ImGui::Button(tr("tools.validate"), ImVec2(120, 0)))
+    if (ImGui::Button(tr("tools.validate"), ImVec2(half, 0)))
     {
         do_validate();
     }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    {
+        ImGui::SetTooltip("%s", tr("tools.validate.help"));
+    }
     ImGui::SameLine();
-    if (ImGui::Button(tr("tools.fix"), ImVec2(140, 0)))
+    if (ImGui::Button(tr("tools.fix"), ImVec2(half, 0)))
     {
         do_fix_checksums();
     }
-    ImGui::SameLine();
-    if (ImGui::Button(tr("tools.showkey"), ImVec2(140, 0)))
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    {
+        ImGui::SetTooltip("%s", tr("tools.fix.help"));
+    }
+
+    if (ImGui::Button(tr("tools.showkey"), ImVec2(full, 0)))
     {
         do_show_key();
     }
 
-    ImGui::SetNextItemWidth(160);
-    ImGui::InputText(tr("tools.newpassword"), new_salt_, sizeof(new_salt_));
-    ImGui::SameLine();
-    if (ImGui::Button(tr("tools.set"), ImVec2(70, 0)))
+    ImGui::TextUnformatted(tr("tools.newpassword"));
+    ImGui::SetNextItemWidth(full);
+    ImGui::InputText("##newpassword", new_salt_, sizeof(new_salt_));
+    if (ImGui::Button(tr("tools.set"), ImVec2(half, 0)))
     {
         do_set_key();
     }
     ImGui::SameLine();
-    if (ImGui::Button(tr("tools.reset"), ImVec2(140, 0)))
+    if (ImGui::Button(tr("tools.reset"), ImVec2(half, 0)))
     {
         do_reset_key();
     }
     ImGui::EndDisabled();
 
-    ImGui::SeparatorText("ECU");
+    ImGui::SeparatorText(tr("ecu.header"));
     ImGui::BeginDisabled(!idle);
-    if (ImGui::Button(tr("action.read"), ImVec2(220, 34)))
+    if (ImGui::Button(tr("action.read"), ImVec2(full, 34)))
     {
         if (ready_to_talk())
         {
@@ -935,7 +959,7 @@ void App::draw_actions_panel()
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.11f, 0.13f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.70f, 0.14f, 0.16f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.80f, 0.18f, 0.20f, 1.0f));
-    if (ImGui::Button(tr("action.write"), ImVec2(220, 34)))
+    if (ImGui::Button(tr("action.write"), ImVec2(full, 34)))
     {
         if (ready_to_talk())
         {
@@ -1004,9 +1028,17 @@ void App::draw_log()
     ImGui::SameLine();
     ImGui::TextDisabled("%s", tr("log.file"));
 
-    if (log_.take_dirty())
+    const bool grew = log_.take_dirty();
+    if (grew)
     {
         log_cache_ = log_.snapshot();
+    }
+    // InputTextMultiline owns its own scrolling child window, so follow the tail
+    // by seeding that child's scroll before the widget creates it. FLT_MAX is
+    // clamped to the bottom.
+    if (grew && log_follow_)
+    {
+        ImGui::SetNextWindowScroll(ImVec2(-1.0f, FLT_MAX));
     }
     ImGui::InputTextMultiline("##log", log_cache_.data(), log_cache_.size() + 1, ImVec2(-1, -1),
                               ImGuiInputTextFlags_ReadOnly);

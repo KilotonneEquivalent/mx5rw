@@ -70,6 +70,5 @@ destroys.
 
 ## Licence
 
-Free for any noncommercial purpose under the PolyForm Noncommercial License
-1.0.0. Commercial use requires a separate licence: contact ookami@mail.ru.
-See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Third-party components under `third_party/`, and
+Dear ImGui, keep their own licences.

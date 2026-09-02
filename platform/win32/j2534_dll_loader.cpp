@@ -1,9 +1,7 @@
 /*
- * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Pugnator <ookami@mail.ru>
- *
- * Free for any noncommercial purpose. Commercial use requires a separate
- * licence: contact ookami@mail.ru. See LICENSE.
+ * See LICENSE.
  */
 
 #include "platform/win32/j2534_dll_loader.h"

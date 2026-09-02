@@ -15,7 +15,7 @@ BEGIN
       VALUE "CompanyName", "Pugnator"
       VALUE "FileDescription", "mx5rw - Mazda NC PCM read/write"
       VALUE "FileVersion", "1.0.0.0"
-      VALUE "LegalCopyright", "(c) 2026 Pugnator. PolyForm Noncommercial 1.0.0"
+      VALUE "LegalCopyright", "(c) 2026 Pugnator. MIT License"
       VALUE "ProductName", "mx5rw"
       VALUE "ProductVersion", "1.0.0.0"
     END

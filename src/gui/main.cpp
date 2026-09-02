@@ -1,9 +1,7 @@
 /*
- * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Pugnator <ookami@mail.ru>
- *
- * Free for any noncommercial purpose. Commercial use requires a separate
- * licence: contact ookami@mail.ru. See LICENSE.
+ * See LICENSE.
  */
 
 #include <d3d11.h>
@@ -140,9 +138,32 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
     WNDCLASSEXW wc = {sizeof(wc), CS_CLASSDC, WndProc, 0L,      0L,          hInstance,
                       nullptr,    nullptr,    nullptr, nullptr, L"mx5rwGui", nullptr};
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+
+    // The icon is resource id 1 in the exe (assets/mx5rw.rc). Load it at both
+    // sizes Windows asks for: the large one for Alt-Tab and the taskbar, the
+    // small one for the title bar.
+    const HICON icon_big = static_cast<HICON>(LoadImageW(hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                                         GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON),
+                                                         LR_DEFAULTCOLOR));
+    const HICON icon_small = static_cast<HICON>(LoadImageW(hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                                           GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+                                                           LR_DEFAULTCOLOR));
+    wc.hIcon = icon_big;
+    wc.hIconSm = icon_small;
     RegisterClassExW(&wc);
     HWND hwnd = CreateWindowW(wc.lpszClassName, L"mx5rw - Mazda NC PCM read/write", WS_OVERLAPPEDWINDOW, 100, 100, 1280,
                               800, nullptr, nullptr, wc.hInstance, nullptr);
+
+    // Belt and braces: the class icon alone did not reach the title bar on this
+    // Windows build, so set it on the window too. WM_GETICON then reports it.
+    if (icon_big)
+    {
+        SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon_big));
+    }
+    if (icon_small)
+    {
+        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon_small));
+    }
 
     if (!create_device(hwnd))
     {

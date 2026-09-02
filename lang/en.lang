@@ -4,11 +4,11 @@ language = English
 
 app.title = mx5rw - Mazda NC PCM read/write
 
-license.title = Licence agreement
-license.intro = mx5rw is free for any noncommercial purpose. Commercial use requires a separate licence.
-license.contact = Commercial licensing: ookami@mail.ru
+license.title = Licence and risk
+license.intro = mx5rw is free software under the MIT licence: use it, change it, share it. It comes with no warranty of any kind.
+license.contact = Source and issues: github.com/petrolhead-electronics/mx5rw
 license.warning = This tool writes the engine ECU. A failed write can leave the car undriveable. You use it at your own risk, on hardware you own.
-license.accept = I have read and accept these terms
+license.accept = I understand the risk and accept these terms
 license.continue = Continue
 license.quit = Quit
 
@@ -29,8 +29,10 @@ rom.checksums.bad = MISMATCH
 rom.ranges = checksum ranges
 
 tools.header = ROM tools
-tools.validate = Validate
+tools.validate = Check checksums
+tools.validate.help = Recompute every range in the ROM's own checksum table and report the ones that do not match. Changes nothing.
 tools.fix = Fix checksums
+tools.fix.help = Rewrite the stored checksums so they match the data. Needed after editing a ROM, or the ECU rejects it.
 tools.showkey = Show password
 tools.newpassword = new password
 tools.set = Set
