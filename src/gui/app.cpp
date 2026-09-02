@@ -9,10 +9,12 @@
 #include "gui/app.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
 #include <iterator>
+#include <thread>
 
 #include <windows.h>
 
@@ -103,6 +105,45 @@ uint32_t block_sum(const uint8_t* p, std::size_t n)
     return s;
 }
 
+// Plain English for the status line. The core's stage names are meant for a
+// terminal transcript; this is what a user watching a progress bar should read.
+std::string friendly_stage(const std::string& stage)
+{
+    using canmatik::mx5::stage_name;
+    using canmatik::mx5::WriteStage;
+    struct Map
+    {
+        WriteStage stage;
+        const char* text;
+    };
+    static const Map kMap[] = {
+        {WriteStage::Session, "Opening a programming session"},
+        {WriteStage::FlashCounter, "Reading the flash counter"},
+        {WriteStage::Prepare, "Requesting download"},
+        {WriteStage::BootBlock, "Uploading the loader"},
+        {WriteStage::Erase, "Erasing flash memory"},
+        {WriteStage::Program, "Writing flash memory"},
+        {WriteStage::Finalise, "Finishing up"},
+        {WriteStage::Verify, "Verifying"},
+        {WriteStage::Done, "Done"},
+    };
+    for (const Map& m : kMap)
+    {
+        if (stage == stage_name(m.stage))
+        {
+            return m.text;
+        }
+    }
+    return stage;
+}
+
+std::string trace_dir()
+{
+    const std::string dir = exe_dir() + "\\can_dumps";
+    CreateDirectoryA(dir.c_str(), nullptr);
+    return dir;
+}
+
 std::vector<uint8_t> salt_bytes(const char* text)
 {
     std::vector<uint8_t> out;
@@ -169,6 +210,7 @@ App::App()
 {
     log_.open(exe_dir() + "\\mx5rw.log");
     log_.line("mx5rw GUI started");
+    log_.line("CAN traces: %s", trace_dir().c_str());
 
 #if defined(_WIN64) || defined(__x86_64__)
     const std::string host = canmatik::find_j2534_host();
@@ -463,39 +505,49 @@ void App::do_read()
     {
         return;
     }
-    const int idx = device_;
+    const canmatik::DeviceInfo dev = devices_[static_cast<std::size_t>(device_)];
     const std::vector<uint8_t> salt = salt_bytes(ecu_salt_);
 
     start("Read ROM from ECU",
-          [this, out, idx, salt]()
+          [this, out, dev, salt]()
           {
               canmatik::mx5studio::Mx5Session session;
               session.set_provider(provider_.get());
-              session.set_trace_dir(exe_dir());
+              session.set_trace_dir(trace_dir());
               session.set_key_salt(salt);
-              session.set_log([this](Severity s, const std::string& m)
-                              { log_.line("%s%s", s == Severity::Info ? "" : severity_name(s), m.c_str()); });
+              session.set_log(
+                  [this](Severity s, const std::string& m)
+                  {
+                      if (s == Severity::Info)
+                      {
+                          log_.raw(m);
+                      }
+                      else
+                      {
+                          log_.line("%s: %s", severity_name(s), m.c_str());
+                      }
+                  });
 
-              set_status("connecting");
-              if (auto r = session.connect(devices_[static_cast<std::size_t>(idx)]); !r)
+              set_status("Connecting");
+              if (auto r = session.connect(dev); !r)
               {
                   log_.line("connect failed: %s", r.error().c_str());
-                  set_status("connect failed");
+                  set_status("Connect failed");
                   return;
               }
-              set_status("reading");
+              set_status("Reading ROM");
               auto rom = session.read_rom(
                   [this](const Progress& p)
                   {
                       set_progress(p.fraction());
-                      set_status(p.stage);
+                      set_status(friendly_stage(p.stage));
                       return !cancel_.load();
                   });
               session.disconnect();
               if (!rom)
               {
                   log_.line("read failed: %s", rom.error().c_str());
-                  set_status("read failed");
+                  set_status("Read failed");
                   return;
               }
               std::ofstream f(out, std::ios::binary);
@@ -516,7 +568,7 @@ void App::do_read()
               }
               pending_ready_.store(true);
               set_progress(1.0);
-              set_status("read complete");
+              set_status("Read complete");
           });
 }
 
@@ -527,13 +579,13 @@ void App::do_write()
         log_.line("load a %zu-byte ROM first", canmatik::mx5::kNcRomSize);
         return;
     }
-    const int idx = device_;
+    const canmatik::DeviceInfo dev = devices_[static_cast<std::size_t>(device_)];
     const std::vector<uint8_t> salt = salt_bytes(ecu_salt_);
     const bool fix = fix_before_write_;
     const bool verify = verify_after_write_;
 
     start("Write ROM to ECU",
-          [this, idx, salt, fix, verify]()
+          [this, dev, salt, fix, verify]()
           {
               std::vector<uint8_t> image = rom_;
               if (fix)
@@ -557,16 +609,26 @@ void App::do_write()
 
               canmatik::mx5studio::Mx5Session session;
               session.set_provider(provider_.get());
-              session.set_trace_dir(exe_dir());
+              session.set_trace_dir(trace_dir());
               session.set_key_salt(salt);
-              session.set_log([this](Severity s, const std::string& m)
-                              { log_.line("%s%s", s == Severity::Info ? "" : severity_name(s), m.c_str()); });
+              session.set_log(
+                  [this](Severity s, const std::string& m)
+                  {
+                      if (s == Severity::Info)
+                      {
+                          log_.raw(m);
+                      }
+                      else
+                      {
+                          log_.line("%s: %s", severity_name(s), m.c_str());
+                      }
+                  });
 
-              set_status("connecting");
-              if (auto r = session.connect(devices_[static_cast<std::size_t>(idx)]); !r)
+              set_status("Connecting");
+              if (auto r = session.connect(dev); !r)
               {
                   log_.line("connect failed: %s", r.error().c_str());
-                  set_status("connect failed");
+                  set_status("Connect failed");
                   return;
               }
 
@@ -585,13 +647,13 @@ void App::do_write()
               std::size_t blocks = 0;
               std::size_t last_done = 0;
 
-              set_status("writing");
+              set_status("Writing");
               auto report = session.write_rom_via_sbl(
                   image,
                   [&](const Progress& p)
                   {
                       set_progress(p.fraction());
-                      set_status(p.stage);
+                      set_status(friendly_stage(p.stage));
                       if (p.stage == program_stage && p.done > last_done)
                       {
                           const uint32_t addr =
@@ -659,14 +721,47 @@ void App::do_write()
                   return;
               }
 
+              // Our loader resets the PCM into the firmware it just wrote, so the
+              // bus goes quiet for a moment and the first TesterPresent after a
+              // write times out. Wait for the ECU to answer again before reading.
+              session.disconnect();
+              set_progress(0.0);
+              set_status("Waiting for the ECU to restart");
+              log_.line("waiting for the PCM to reboot into the new firmware");
+
+              bool alive = false;
+              for (int attempt = 0; attempt < 15 && !cancel_.load(); ++attempt)
+              {
+                  std::this_thread::sleep_for(std::chrono::seconds(2));
+                  if (auto r = session.connect(dev); !r)
+                  {
+                      continue;
+                  }
+                  if (auto v = session.battery_voltage(); v)
+                  {
+                      alive = true;
+                      log_.line("the ECU is answering again (battery %.2f V)", *v);
+                      break;
+                  }
+                  session.disconnect();
+              }
+              if (!alive)
+              {
+                  session.disconnect();
+                  log_.line("the ECU did not come back within 30 s. The write was accepted; cycle the ignition "
+                            "and read the ROM back to confirm it.");
+                  set_status("Written - verify by hand after an ignition cycle");
+                  return;
+              }
+
               log_.line("verifying: reading the ROM back");
-              set_status("verifying");
+              set_status("Verifying");
               set_progress(0.0);
               auto back = session.read_rom(
                   [this](const Progress& p)
                   {
                       set_progress(p.fraction());
-                      set_status("verifying - " + p.stage);
+                      set_status("Verifying - " + friendly_stage(p.stage));
                       return !cancel_.load();
                   });
               session.disconnect();
@@ -848,15 +943,6 @@ void App::draw_actions_panel()
     ImGui::PopStyleColor(3);
     ImGui::EndDisabled();
 
-    if (busy_.load())
-    {
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(100, 34)))
-        {
-            cancel_.store(true);
-            log_.line("cancel requested");
-        }
-    }
 }
 
 void App::draw_progress()
