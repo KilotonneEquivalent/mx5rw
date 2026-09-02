@@ -1,5 +1,10 @@
-/// @file mx5_model.cpp
-/// @see mx5_model.h
+/*
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ *
+ * Free for any noncommercial purpose. Commercial use requires a separate
+ * licence: contact ookami@mail.ru. See LICENSE.
+ */
 
 #include "mx5/mx5_model.h"
 
@@ -23,8 +28,7 @@ bool Mx5Model::matches_cal_id(const std::string& cal_id) const
 
 const Mx5Model& nc_model()
 {
-    // Bundles the validated NC constants (mx5_rom.h) + the "MazdA"-salted key.
-    // A unit test pins every field to those constants so this cannot drift.
+
     static const Mx5Model model = []
     {
         Mx5Model m;
@@ -49,15 +53,13 @@ const Mx5Model& nc_model()
 
         m.seed_len = 3;
         m.key_len = 3;
-        m.security_salt = {0x4D, 0x61, 0x7A, 0x64, 0x41}; // "MazdA"
+        m.security_salt = {0x4D, 0x61, 0x7A, 0x64, 0x41};
         m.key_from_seed = [](const std::vector<uint8_t>& seed) -> std::vector<uint8_t>
         {
             const auto k = nc_seed_to_key({seed[0], seed[1], seed[2]});
             return {k[0], k[1], k[2]};
         };
 
-        // NC cal-ids are the LF engine family ("LFH9ED", "L831ED", "LF9JED", …).
-        // Refine as ND/NE prefixes are established.
         m.cal_id_prefixes = {"L"};
         return m;
     }();

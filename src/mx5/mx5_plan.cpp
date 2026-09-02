@@ -1,5 +1,10 @@
-/// @file mx5_plan.cpp
-/// @see mx5_plan.h
+/*
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ *
+ * Free for any noncommercial purpose. Commercial use requires a separate
+ * licence: contact ookami@mail.ru. See LICENSE.
+ */
 
 #include "mx5/mx5_plan.h"
 
@@ -24,14 +29,14 @@ std::vector<EraseBlock> build_sh7058()
 {
     std::vector<EraseBlock> b;
     uint32_t at = 0;
-    for (int i = 0; i < 8; ++i) // the boot area, in 4 KB pieces
+    for (int i = 0; i < 8; ++i)
     {
         b.push_back({at, 0x1000});
         at += 0x1000;
     }
-    b.push_back({at, 0x18000}); // 96 KB
+    b.push_back({at, 0x18000});
     at += 0x18000;
-    for (int i = 0; i < 7; ++i) // the calibration area, in 128 KB slabs
+    for (int i = 0; i < 7; ++i)
     {
         b.push_back({at, 0x20000});
         at += 0x20000;
@@ -97,7 +102,6 @@ std::size_t first_difference(const std::vector<uint8_t>& a, const std::vector<ui
 namespace
 {
 
-/// Fill in the parts of a plan that only depend on the chosen start.
 FlashPlan finish(FlashPlan plan, const std::vector<uint8_t>& baseline, const std::vector<uint8_t>& image)
 {
     plan.end = static_cast<uint32_t>(image.size());
@@ -151,9 +155,6 @@ FlashPlan plan_dynamic(const std::vector<uint8_t>& baseline, const std::vector<u
         return plan;
     }
 
-    // Anything below 0x2000 differing means the boot block itself changed. That
-    // is not a "flash a bit lower" case: the protocol cannot write there at all,
-    // and the region is what gets uploaded to RAM and executed. Refuse.
     const std::size_t low = first_difference(baseline, image, 0);
     if (low < kMinFlashStart)
     {

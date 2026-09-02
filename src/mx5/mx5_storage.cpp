@@ -1,5 +1,10 @@
-/// @file mx5_storage.cpp
-/// @see mx5_storage.h
+/*
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ *
+ * Free for any noncommercial purpose. Commercial use requires a separate
+ * licence: contact ookami@mail.ru. See LICENSE.
+ */
 
 #include "mx5/mx5_storage.h"
 
@@ -12,7 +17,6 @@ namespace canmatik::mx5
 namespace
 {
 
-/// Assemble `n` bytes at `p` into a uint32, honouring byte order.
 uint32_t load_uint(const uint8_t* p, std::size_t n, bool big_endian)
 {
     uint32_t v = 0;
@@ -24,7 +28,6 @@ uint32_t load_uint(const uint8_t* p, std::size_t n, bool big_endian)
     return v;
 }
 
-/// Store the low `n` bytes of `v` at `p`, honouring byte order.
 void store_uint(uint8_t* p, std::size_t n, bool big_endian, uint32_t v)
 {
     for (std::size_t i = 0; i < n; ++i)

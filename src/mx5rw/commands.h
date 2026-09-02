@@ -1,8 +1,13 @@
+/*
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ *
+ * Free for any noncommercial purpose. Commercial use requires a separate
+ * licence: contact ookami@mail.ru. See LICENSE.
+ */
+
 #pragma once
 
-// Subcommand entry points for the unified mx5rw CLI. Each is the former standalone
-// main of its tool, callable with a shifted argv (parsing starts at argv[1]).
-
-int cmd_read(int argc, char** argv);  // src/mx5rw/read_cli.cpp  — unlock + download the ROM
-int cmd_write(int argc, char** argv); // src/mx5rw/write_cli.cpp — write / probe / erase / verify
-int cmd_key(int argc, char** argv);   // src/mx5rw/keycmd.cpp    — set / reset / show the SecurityAccess key
+int cmd_read(int argc, char** argv);
+int cmd_write(int argc, char** argv);
+int cmd_key(int argc, char** argv);

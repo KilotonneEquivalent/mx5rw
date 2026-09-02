@@ -1,4 +1,10 @@
-// mx5rw session log — see cli_log.h.
+/*
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ *
+ * Free for any noncommercial purpose. Commercial use requires a separate
+ * licence: contact ookami@mail.ru. See LICENSE.
+ */
 
 #include "mx5rw/cli_log.h"
 
@@ -7,13 +13,13 @@
 #include <ctime>
 #include <string>
 
-#include "log.hpp" // TinyLog (third_party/tinylog)
+#include "log.hpp"
 
 namespace
 {
 
 bool g_open = false;
-std::string g_pending; // the current, not yet newline-terminated line
+std::string g_pending;
 
 std::string vformat(const char* fmt, va_list ap)
 {
@@ -37,13 +43,10 @@ void log_line(const std::string& line)
     {
         return;
     }
-    // TinyLog's file tracer writes the message verbatim after its timestamp,
-    // so the line ending is ours to supply.
+
     Log::get().log(TraceSeverity::info, "{}\n", line);
 }
 
-/// Append console text to the pending line, emitting every completed line.
-/// '\r' (progress overwrite) ends a line just like '\n'; "\r\n" is one ending.
 void feed(const std::string& text)
 {
     for (std::size_t i = 0; i < text.size(); ++i)
@@ -89,7 +92,7 @@ std::string cli_log_open(const std::string& subcommand, int argc, char** argv)
         auto& log = Log::get();
         log.reset_levels();
         log.set_level(TraceSeverity::info);
-        log.configure(TraceType::file, path); // FileTracer throws if it cannot open
+        log.configure(TraceType::file, path);
     }
     catch (const std::exception&)
     {
@@ -145,5 +148,5 @@ void cli_log_close(int exit_code)
     say_flush();
     log_line("exit code " + std::to_string(exit_code));
     g_open = false;
-    Log::get().configure(TraceType::devnull); // closes the file tracer
+    Log::get().configure(TraceType::devnull);
 }

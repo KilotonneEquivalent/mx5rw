@@ -34,6 +34,14 @@ project(mx5rw LANGUAGES CXX)
 
 set(MX5RW_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
 
+# Ship single-file executables: no MSVC runtime redistributable to install.
+# Only when we are top-level — a host project picks its own runtime.
+if(MX5RW_TOP_LEVEL AND MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
+option(MX5RW_BUILD_GUI "Build the mx5rw GUI (Windows, Dear ImGui + Direct3D 11)" ON)
+
 # PROJECT_IS_TOP_LEVEL exists from CMake 3.21; derive it for older CMake.
 if(NOT DEFINED PROJECT_IS_TOP_LEVEL)
     set(PROJECT_IS_TOP_LEVEL ${MX5RW_TOP_LEVEL})
@@ -76,6 +84,7 @@ add_library(mx5rw STATIC
     src/mx5/mx5_storage.cpp
     src/mx5/mx5_model.cpp
     src/mx5/mx5_readfast.cpp
+    src/mx5/mx5_verify.cpp
     src/mx5rw/session.cpp          # the ECU connection (read/write/probe/erase)
     src/mx5rw/capturing_channel.cpp
     "${MX5_SBL_GEN}"
@@ -98,6 +107,7 @@ if(COMMAND canmatik_assert_portable)
         src/mx5/mx5_storage.h src/mx5/mx5_storage.cpp
         src/mx5/mx5_model.h src/mx5/mx5_model.cpp
         src/mx5/mx5_readfast.h src/mx5/mx5_readfast.cpp
+        src/mx5/mx5_verify.h src/mx5/mx5_verify.cpp
         src/mx5rw/progress.h
         src/mx5rw/session.h src/mx5rw/session.cpp
         src/mx5rw/capturing_channel.h src/mx5rw/capturing_channel.cpp
@@ -182,6 +192,41 @@ if(MX5RW_PLATFORM_TARGET AND TARGET ${MX5RW_PLATFORM_TARGET})
     # The platform target PUBLIC-exports the host include root, so the CLI's
     # platform/win32/*.h includes resolve through the link.
     target_link_libraries(mx5rw_cli PRIVATE mx5rw ${MX5RW_PLATFORM_TARGET} tinylog)
+
+    # --- GUI (Dear ImGui, Win32 + Direct3D 11) -------------------------------
+    if(MX5RW_BUILD_GUI AND WIN32)
+        include(FetchContent)
+        FetchContent_Declare(imgui
+            GIT_REPOSITORY https://github.com/ocornut/imgui.git
+            GIT_TAG        v1.91.5
+            GIT_SHALLOW    TRUE)
+        FetchContent_MakeAvailable(imgui)
+
+        # ImGui ships sources, not a CMake target: compile the core plus the two
+        # backends we use into one static library.
+        add_library(imgui STATIC
+            "${imgui_SOURCE_DIR}/imgui.cpp"
+            "${imgui_SOURCE_DIR}/imgui_draw.cpp"
+            "${imgui_SOURCE_DIR}/imgui_tables.cpp"
+            "${imgui_SOURCE_DIR}/imgui_widgets.cpp"
+            "${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp"
+            "${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp"
+        )
+        target_include_directories(imgui PUBLIC
+            "${imgui_SOURCE_DIR}" "${imgui_SOURCE_DIR}/backends")
+        target_link_libraries(imgui PUBLIC d3d11 dxgi d3dcompiler)
+        target_compile_features(imgui PUBLIC cxx_std_20)
+        target_compile_options(imgui PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/w>)
+
+        add_executable(mx5rw_gui WIN32
+            src/gui/main.cpp
+            src/gui/app.cpp
+            src/gui/gui_log.cpp
+        )
+        set_target_properties(mx5rw_gui PROPERTIES OUTPUT_NAME mx5rw-gui)
+        target_compile_features(mx5rw_gui PRIVATE cxx_std_20)
+        target_link_libraries(mx5rw_gui PRIVATE mx5rw ${MX5RW_PLATFORM_TARGET} imgui comdlg32)
+    endif()
 else()
     message(STATUS "mx5rw: no J2534 platform target (set MX5RW_PLATFORM_TARGET) — "
                    "building the library only, not the CLI")

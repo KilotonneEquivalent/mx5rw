@@ -1,10 +1,10 @@
-// mx5rw key operations — change or reset the NC PCM's SecurityAccess key by
-// patching the seed->key secret in a ROM image. Fully OFFLINE: it reads and
-// writes .bin files; flashing the result is a separate `mx5rw write`.
-//
-// The firmware keeps the secret as data at a fixed address (RE'd, spec-018-adjacent
-// work): salt at the block start, LFSR init 8 bytes in. set/reset_security_block
-// patch it; the block is in the checksummed cal region, so we recompute checksums.
+/*
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ *
+ * Free for any noncommercial purpose. Commercial use requires a separate
+ * licence: contact ookami@mail.ru. See LICENSE.
+ */
 
 #include "mx5rw/cli_log.h"
 #include "mx5rw/commands.h"
@@ -18,8 +18,8 @@
 #include <string>
 #include <vector>
 
-#include "mx5/mx5_rom.h"      // correct_checksums, read_cal_id, kNcRomSize
-#include "mx5/mx5_security.h" // find/set/reset_security_block
+#include "mx5/mx5_rom.h"
+#include "mx5/mx5_security.h"
 
 namespace
 {
@@ -53,7 +53,6 @@ std::string hex3(const std::array<uint8_t, 3>& b)
     return s;
 }
 
-// A salt printed as ASCII when it is all printable, else as hex.
 std::string salt_str(const std::array<uint8_t, 5>& s)
 {
     bool printable = true;
@@ -86,19 +85,17 @@ std::string salt_str(const std::array<uint8_t, 5>& s)
 int usage()
 {
     say("mx5rw key — change or reset the PCM's SecurityAccess key in a ROM image (offline)\n\n"
-                "  mx5rw show-key  --image <rom.bin>\n"
-                "  mx5rw set-key   --image <rom.bin> [--salt STR | --salthex HH.. ] [--lfsr HHHHHH] --out <rom.bin>\n"
-                "  mx5rw reset-key --image <rom.bin> --out <rom.bin>\n\n"
-                "  --salt STR      up to 5 ASCII chars, e.g. EpSMZ (the MazdaEdit/Epifan salt)\n"
-                "  --salthex HH..  the 5 salt bytes as hex\n"
-                "  --lfsr HHHHHH   the 3-byte LFSR init in algorithm order (stock A941C5)\n"
-                "  --out PATH      where to write the patched image (checksums corrected)\n\n"
-                "Then flash it:  mx5rw write --image <patched.bin> --write\n");
+        "  mx5rw show-key  --image <rom.bin>\n"
+        "  mx5rw set-key   --image <rom.bin> [--salt STR | --salthex HH.. ] [--lfsr HHHHHH] --out <rom.bin>\n"
+        "  mx5rw reset-key --image <rom.bin> --out <rom.bin>\n\n"
+        "  --salt STR      up to 5 ASCII chars, e.g. EpSMZ (the MazdaEdit/Epifan salt)\n"
+        "  --salthex HH..  the 5 salt bytes as hex\n"
+        "  --lfsr HHHHHH   the 3-byte LFSR init in algorithm order (stock A941C5)\n"
+        "  --out PATH      where to write the patched image (checksums corrected)\n\n"
+        "Then flash it:  mx5rw write --image <patched.bin> --write\n");
     return 2;
 }
 
-// Report the current secret. The salt tells you which key family it is — stock
-// "MazdA", MazdaEdit/Epifan "EpSMZ", or a shop's custom re-lock.
 void print_block(const canmatik::mx5::SecurityBlock& b)
 {
     say("  security block @ 0x%05zX  %s\n", b.offset, b.is_stock ? "(STOCK)" : "(custom / re-locked)");
@@ -128,24 +125,36 @@ int cmd_key(int argc, char** argv)
     {
         return usage();
     }
-    const std::string op = argv[1]; // set-key | reset-key | show-key
+    const std::string op = argv[1];
     std::string image_path, out_path, salt_str_arg, salt_hex, lfsr_hex;
     for (int i = 2; i < argc; ++i)
     {
         const std::string a = argv[i];
         const auto next = [&]() { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
         if (a == "--image")
+        {
             image_path = next();
+        }
         else if (a == "--out")
+        {
             out_path = next();
+        }
         else if (a == "--salt")
+        {
             salt_str_arg = next();
+        }
         else if (a == "--salthex")
+        {
             salt_hex = next();
+        }
         else if (a == "--lfsr")
+        {
             lfsr_hex = next();
+        }
         else if (a == "--help" || a == "-h")
+        {
             return usage();
+        }
     }
     if (image_path.empty())
     {
@@ -163,14 +172,14 @@ int cmd_key(int argc, char** argv)
     if (rom.size() != canmatik::mx5::kNcRomSize)
     {
         say("error: %s is %zu bytes, expected %zu (a 1 MB NC ROM)\n", image_path.c_str(), rom.size(),
-                    static_cast<std::size_t>(canmatik::mx5::kNcRomSize));
+            static_cast<std::size_t>(canmatik::mx5::kNcRomSize));
         return 1;
     }
     const auto cur = canmatik::mx5::find_security_block(rom);
     if (!cur)
     {
         say("error: no SecurityAccess secret block found in %s (not an NC image, or an unknown layout)\n",
-                    image_path.c_str());
+            image_path.c_str());
         return 1;
     }
 
@@ -201,9 +210,9 @@ int cmd_key(int argc, char** argv)
     {
         written = canmatik::mx5::reset_security_block(rom);
     }
-    else // set-key
+    else
     {
-        // Start from the current secret; override only what the user supplied.
+
         std::array<uint8_t, 5> salt = cur->salt;
         std::array<uint8_t, 3> lfsr = cur->lfsr;
         if (!salt_str_arg.empty())
@@ -252,8 +261,6 @@ int cmd_key(int argc, char** argv)
         return 1;
     }
 
-    // The block is in the checksummed cal region — correct the checksums or the
-    // ECU rejects the image at boot.
     const std::size_t fixed = canmatik::mx5::correct_checksums(rom);
 
     say("after:\n");

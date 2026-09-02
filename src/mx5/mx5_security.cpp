@@ -1,5 +1,10 @@
-/// @file mx5_security.cpp
-/// @see mx5_security.h
+/*
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ *
+ * Free for any noncommercial purpose. Commercial use requires a separate
+ * licence: contact ookami@mail.ru. See LICENSE.
+ */
 
 #include "mx5/mx5_security.h"
 
@@ -12,7 +17,6 @@ namespace canmatik::mx5
 namespace
 {
 
-/// Shift an n-byte little-endian buffer right by one bit (romdrop FUN_004062f8).
 void shift_right(uint8_t* buf, int n)
 {
     for (int i = 0; i < n - 1; ++i)
@@ -26,12 +30,7 @@ void shift_right(uint8_t* buf, int n)
 
 std::array<uint8_t, 3> nc_seed_to_key(const std::array<uint8_t, 3>& seed)
 {
-    // State and seed exactly as the decompiled FUN_0040632d. The key generator
-    // consumes an 8-byte block: the 3-byte seed followed by the fixed 5-byte
-    // ASCII salt "MazdA" (0x4D 0x61 0x7A 0x64 0x41). romdrop's caller
-    // (FUN_004044af) feeds those 5 bytes from a constant buffer initialised at
-    // 0x4181fd..0x41821f — NOT zeros. Verified against a real ECU capture: seed
-    // 5C BE 79 -> key 96 9E AD (zero-padding gave the rejected FE 6F AE).
+
     uint8_t st[3] = {0xA9, 0x41, 0xC5};
     uint8_t sb[8] = {seed[0], seed[1], seed[2], 0x4D, 0x61, 0x7A, 0x64, 0x41};
 
@@ -61,9 +60,7 @@ std::array<uint8_t, 3> nc_seed_to_key(const std::array<uint8_t, 3>& seed)
 
 std::optional<SecurityBlock> find_security_block(const std::vector<uint8_t>& rom)
 {
-    // The block is 16 bytes. Anchor on its fixed structure — the FF FF FF padding
-    // at +5 and the A3 95 82 FF FF tail at +11 — so a re-locked ROM (changed salt
-    // and/or LFSR) is still found. Scan from 0x2000 (below is the boot area).
+
     if (rom.size() < 16)
     {
         return std::nullopt;
@@ -85,9 +82,9 @@ std::optional<SecurityBlock> find_security_block(const std::vector<uint8_t>& rom
         {
             b.salt[static_cast<std::size_t>(i)] = rom[off + static_cast<std::size_t>(i)];
         }
-        // Stored big-endian at +8 (C5 41 A9); the algorithm uses {A9,41,C5}.
+
         b.lfsr = {rom[off + 10], rom[off + 9], rom[off + 8]};
-        const std::array<uint8_t, 5> stock_salt = {0x4D, 0x61, 0x7A, 0x64, 0x41}; // "MazdA"
+        const std::array<uint8_t, 5> stock_salt = {0x4D, 0x61, 0x7A, 0x64, 0x41};
         const std::array<uint8_t, 3> stock_lfsr = {0xA9, 0x41, 0xC5};
         b.is_stock = (b.salt == stock_salt && b.lfsr == stock_lfsr);
         return b;
@@ -104,23 +101,22 @@ std::optional<SecurityBlock> set_security_block(std::vector<uint8_t>& rom, const
         return std::nullopt;
     }
     const std::size_t off = found->offset;
-    // Salt at +0..+4 (right-pad a short salt with 0xFF, so it stops before the
-    // firmware's FF FF FF padding just as "MazdA" does).
+
     for (std::size_t i = 0; i < 5; ++i)
     {
         rom[off + i] = salt[i];
     }
-    // LFSR init, algorithm order {A9,41,C5}, stored big-endian at +8 -> C5 41 A9.
+
     rom[off + 8] = lfsr[2];
     rom[off + 9] = lfsr[1];
     rom[off + 10] = lfsr[0];
-    // +5..+7 padding, +11..+15 tail: left exactly as found.
-    return find_security_block(rom); // re-read so is_stock etc. reflect the write
+
+    return find_security_block(rom);
 }
 
 std::optional<SecurityBlock> reset_security_block(std::vector<uint8_t>& rom)
 {
-    return set_security_block(rom, {0x4D, 0x61, 0x7A, 0x64, 0x41}, {0xA9, 0x41, 0xC5}); // "MazdA", stock LFSR
+    return set_security_block(rom, {0x4D, 0x61, 0x7A, 0x64, 0x41}, {0xA9, 0x41, 0xC5});
 }
 
 Result<std::vector<uint8_t>> NcSeedKey::compute(const std::vector<uint8_t>& seed) const

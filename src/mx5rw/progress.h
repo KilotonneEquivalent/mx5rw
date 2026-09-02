@@ -1,12 +1,12 @@
-#pragma once
+/*
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ *
+ * Free for any noncommercial purpose. Commercial use requires a separate
+ * licence: contact ookami@mail.ru. See LICENSE.
+ */
 
-/// @file progress.h
-/// Typed progress and log events shared by every MX-5 Studio workflow.
-///
-/// The library reports progress and messages through callbacks rather than
-/// printing or owning a UI, so the ImGui front-end, the CLI, and the tests all
-/// consume exactly the same events. Long operations are synchronous with a
-/// progress callback; the caller decides threading.
+#pragma once
 
 #include <cstddef>
 #include <functional>
@@ -36,24 +36,20 @@ enum class Severity
     return "?";
 }
 
-/// One progress tick from a long-running operation.
 struct Progress
 {
     std::size_t done = 0;
     std::size_t total = 0;
-    std::string stage; ///< "Reading ROM", "Verifying", …
+    std::string stage;
 
-    /// 0…1, or 0 when the total is unknown.
     [[nodiscard]] double fraction() const
     {
         return total > 0 ? static_cast<double>(done) / static_cast<double>(total) : 0.0;
     }
 };
 
-/// Progress callback. Return **false to cancel** the operation.
 using ProgressFn = std::function<bool(const Progress&)>;
 
-/// Log callback for human-readable status messages.
 using LogFn = std::function<void(Severity, const std::string&)>;
 
 } // namespace canmatik::mx5studio

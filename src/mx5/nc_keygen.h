@@ -1,17 +1,12 @@
-#pragma once
+/*
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ *
+ * Free for any noncommercial purpose. Commercial use requires a separate
+ * licence: contact ookami@mail.ru. See LICENSE.
+ */
 
-// nc_keygen.h — Mazda NC (Denso SH7058) SecurityAccess seed->key, parameterised
-// by the secret so a known salt other than stock can be used to unlock.
-//
-// The algorithm (reverse-engineered from romdrop, see src/mx5/mx5_security.cpp)
-// is a 24-bit LFSR: an 8-byte block of {seed[3], salt[5]="MazdA"} is clocked
-// against a 3-byte state {0xA9,0x41,0xC5} for 64 rounds using feedback poly
-// {0x28,0x90}, and the key is a nibble permutation of the final state.
-//
-// The two known NC secrets are the salts "MazdA" (stock) and "EpSMZ"
-// (MazdaEdit/Epifan); a re-locked own-ECU is reset in the firmware image instead
-// (mx5_security::reset_security_block). This is interoperability / access for an
-// ECU you own — it computes the response to the seed challenge, nothing more.
+#pragma once
 
 #include <array>
 #include <cstdint>
@@ -22,13 +17,12 @@ namespace nckey
 
 struct Params
 {
-    std::array<uint8_t, 3> state{0xA9, 0x41, 0xC5};          // LFSR init
-    std::vector<uint8_t> salt{0x4D, 0x61, 0x7A, 0x64, 0x41}; // "MazdA"
-    std::array<uint8_t, 2> poly{0x28, 0x90};                 // feedback
-    int rounds = 0x40;                                       // 64 (stock)
+    std::array<uint8_t, 3> state{0xA9, 0x41, 0xC5};
+    std::vector<uint8_t> salt{0x4D, 0x61, 0x7A, 0x64, 0x41};
+    std::array<uint8_t, 2> poly{0x28, 0x90};
+    int rounds = 0x40;
 };
 
-// Shift an n-byte little-endian buffer right by one bit.
 inline void shift_right(uint8_t* b, int n)
 {
     for (int i = 0; i < n - 1; ++i)
@@ -38,14 +32,12 @@ inline void shift_right(uint8_t* b, int n)
     b[n - 1] = static_cast<uint8_t>(b[n - 1] >> 1);
 }
 
-// Compute the 3-byte key for a 3-byte seed under `p`. With the stock Params this
-// reproduces canmatik::mx5::nc_seed_to_key exactly (verified: 5C BE 79 -> 96 9E AD).
 inline std::array<uint8_t, 3> compute_key(const Params& p, const std::array<uint8_t, 3>& seed)
 {
     uint8_t st[3] = {p.state[0], p.state[1], p.state[2]};
 
     const int blk = 3 + static_cast<int>(p.salt.size());
-    // Block on the stack for the common small salt; grows only if huge.
+
     uint8_t sb_stack[16];
     std::vector<uint8_t> sb_heap;
     uint8_t* sb = sb_stack;

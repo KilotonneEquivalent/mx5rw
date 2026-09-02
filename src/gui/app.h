@@ -1,0 +1,104 @@
+/*
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ *
+ * Free for any noncommercial purpose. Commercial use requires a separate
+ * licence: contact ookami@mail.ru. See LICENSE.
+ */
+
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "gui/gui_log.h"
+#include "mx5/mx5_rom.h"
+#include "mx5/mx5_sdk.h"
+#include "mx5rw/session.h"
+
+namespace mx5gui
+{
+
+void apply_theme();
+
+class App
+{
+public:
+    App();
+    ~App();
+
+    void draw();
+    [[nodiscard]] bool busy() const
+    {
+        return busy_.load();
+    }
+
+private:
+    void draw_device_panel();
+    void draw_rom_panel();
+    void draw_actions_panel();
+    void draw_progress();
+    void draw_log();
+
+    void refresh_devices();
+    void load_rom(const std::string& path);
+    void save_rom(const std::string& path);
+    void describe_rom();
+    void take_pending_rom();
+
+    void start(const char* what, std::function<void()> work);
+    void join_worker();
+    bool ready_to_talk();
+
+    void do_read();
+    void do_write();
+    void do_validate();
+    void do_fix_checksums();
+    void do_show_key();
+    void do_set_key();
+    void do_reset_key();
+
+    void set_status(const std::string& s);
+    void set_progress(double f);
+
+    std::unique_ptr<canmatik::IDeviceProvider> provider_;
+    std::string provider_note_;
+    std::vector<canmatik::DeviceInfo> devices_;
+    int device_ = 0;
+
+    // rom_ belongs to the UI thread. A worker that produces a new image hands it
+    // over through pending_* instead of touching rom_ under the UI's feet.
+    std::vector<uint8_t> rom_;
+    std::string rom_path_;
+    std::string rom_summary_;
+    bool rom_checksums_ok_ = false;
+
+    std::mutex pending_mu_;
+    std::vector<uint8_t> pending_rom_;
+    std::string pending_path_;
+    std::atomic<bool> pending_ready_{false};
+
+    char ecu_salt_[32] = "";
+    char new_salt_[32] = "";
+    bool verify_after_write_ = true;
+    bool fix_before_write_ = true;
+    bool confirm_write_ = false;
+
+    Log log_;
+    std::thread worker_;
+    std::atomic<bool> busy_{false};
+    std::atomic<bool> cancel_{false};
+    std::atomic<double> progress_{0.0};
+    std::mutex status_mu_;
+    std::string status_ = "idle";
+    std::string action_;
+    bool log_follow_ = true;
+    std::string log_cache_;
+};
+
+} // namespace mx5gui

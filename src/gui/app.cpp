@@ -1,0 +1,948 @@
+/*
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ *
+ * Free for any noncommercial purpose. Commercial use requires a separate
+ * licence: contact ookami@mail.ru. See LICENSE.
+ */
+
+#include "gui/app.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <ctime>
+#include <fstream>
+#include <iterator>
+
+#include <windows.h>
+
+#include <commdlg.h>
+#include <shlobj.h>
+
+#include "imgui.h"
+
+#include "mx5/mx5_security.h"
+#include "mx5/mx5_verify.h"
+#include "mx5/mx5_write.h"
+
+#if defined(_WIN64) || defined(__x86_64__)
+#include "platform/win32/bridged_j2534.h"
+#else
+#include "platform/win32/j2534_provider.h"
+#endif
+
+namespace mx5gui
+{
+
+using canmatik::mx5studio::Progress;
+using canmatik::mx5studio::Severity;
+
+namespace
+{
+
+ImVec4 grey(int v, float a = 1.0f)
+{
+    const float f = static_cast<float>(v) / 255.0f;
+    return ImVec4(f, f, f, a);
+}
+
+std::string exe_dir()
+{
+    wchar_t buf[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    std::wstring w(buf);
+    const auto slash = w.find_last_of(L'\\');
+    if (slash != std::wstring::npos)
+    {
+        w.resize(slash);
+    }
+    std::string out(w.size() * 2 + 1, '\0');
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, out.data(), static_cast<int>(out.size()), nullptr,
+                                      nullptr);
+    out.resize(n > 0 ? n - 1 : 0);
+    return out;
+}
+
+std::string file_dialog(bool save, const char* title, const char* suggested)
+{
+    char path[MAX_PATH]{};
+    if (suggested)
+    {
+        std::snprintf(path, sizeof(path), "%s", suggested);
+    }
+    OPENFILENAMEA ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = GetActiveWindow();
+    ofn.lpstrFilter = "ROM images (*.bin)\0*.bin\0All files (*.*)\0*.*\0";
+    ofn.lpstrFile = path;
+    ofn.nMaxFile = sizeof(path);
+    ofn.lpstrTitle = title;
+    ofn.lpstrDefExt = "bin";
+    ofn.Flags = OFN_NOCHANGEDIR | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST);
+    const BOOL ok = save ? GetSaveFileNameA(&ofn) : GetOpenFileNameA(&ofn);
+    return ok ? std::string(path) : std::string();
+}
+
+std::string stamped_name()
+{
+    const std::time_t t = std::time(nullptr);
+    std::tm tm{};
+    localtime_s(&tm, &t);
+    char buf[64];
+    std::strftime(buf, sizeof(buf), "mx5-rom-%Y%m%d-%H%M%S.bin", &tm);
+    return buf;
+}
+
+uint32_t block_sum(const uint8_t* p, std::size_t n)
+{
+    uint32_t s = 0;
+    for (std::size_t i = 0; i + 4 <= n; i += 4)
+    {
+        s += (uint32_t(p[i]) << 24) | (uint32_t(p[i + 1]) << 16) | (uint32_t(p[i + 2]) << 8) | p[i + 3];
+    }
+    return s;
+}
+
+std::vector<uint8_t> salt_bytes(const char* text)
+{
+    std::vector<uint8_t> out;
+    for (const char* c = text; *c; ++c)
+    {
+        out.push_back(static_cast<uint8_t>(*c));
+    }
+    return out;
+}
+
+} // namespace
+
+// Graphite and gunmetal, with Soul Red reserved for the one button that can
+// destroy an ECU.
+void apply_theme()
+{
+    ImGuiStyle& s = ImGui::GetStyle();
+    ImGui::StyleColorsDark();
+
+    s.WindowRounding = 2.0f;
+    s.FrameRounding = 2.0f;
+    s.GrabRounding = 2.0f;
+    s.ScrollbarRounding = 2.0f;
+    s.TabRounding = 2.0f;
+    s.FrameBorderSize = 1.0f;
+    s.WindowBorderSize = 1.0f;
+    s.WindowPadding = ImVec2(12, 12);
+    s.FramePadding = ImVec2(8, 5);
+    s.ItemSpacing = ImVec2(8, 7);
+    s.ScrollbarSize = 14.0f;
+
+    ImVec4* c = s.Colors;
+    c[ImGuiCol_WindowBg] = grey(36);
+    c[ImGuiCol_ChildBg] = grey(30);
+    c[ImGuiCol_PopupBg] = grey(30);
+    c[ImGuiCol_Border] = grey(64);
+    c[ImGuiCol_FrameBg] = grey(52);
+    c[ImGuiCol_FrameBgHovered] = grey(66);
+    c[ImGuiCol_FrameBgActive] = grey(78);
+    c[ImGuiCol_TitleBg] = grey(26);
+    c[ImGuiCol_TitleBgActive] = grey(32);
+    c[ImGuiCol_MenuBarBg] = grey(30);
+    c[ImGuiCol_ScrollbarBg] = grey(30);
+    c[ImGuiCol_ScrollbarGrab] = grey(72);
+    c[ImGuiCol_ScrollbarGrabHovered] = grey(90);
+    c[ImGuiCol_ScrollbarGrabActive] = grey(105);
+    c[ImGuiCol_CheckMark] = ImVec4(0.78f, 0.16f, 0.18f, 1.0f);
+    c[ImGuiCol_SliderGrab] = grey(120);
+    c[ImGuiCol_SliderGrabActive] = grey(150);
+    c[ImGuiCol_Button] = grey(62);
+    c[ImGuiCol_ButtonHovered] = grey(82);
+    c[ImGuiCol_ButtonActive] = grey(100);
+    c[ImGuiCol_Header] = grey(58);
+    c[ImGuiCol_HeaderHovered] = grey(74);
+    c[ImGuiCol_HeaderActive] = grey(88);
+    c[ImGuiCol_Separator] = grey(64);
+    c[ImGuiCol_Text] = grey(226);
+    c[ImGuiCol_TextDisabled] = grey(120);
+    c[ImGuiCol_PlotHistogram] = ImVec4(0.78f, 0.16f, 0.18f, 1.0f);
+    c[ImGuiCol_TextSelectedBg] = ImVec4(0.78f, 0.16f, 0.18f, 0.45f);
+}
+
+App::App()
+{
+    log_.open(exe_dir() + "\\mx5rw.log");
+    log_.line("mx5rw GUI started");
+
+#if defined(_WIN64) || defined(__x86_64__)
+    const std::string host = canmatik::find_j2534_host();
+    if (host.empty())
+    {
+        provider_note_ = "J2534 bridge unavailable: canmatik-j2534-host32.exe not found";
+    }
+    else
+    {
+        provider_note_ = "J2534 (bridged through " + host + ")";
+        provider_ = std::make_unique<canmatik::BridgedJ2534Provider>(host);
+    }
+#else
+    provider_note_ = "J2534 (in-process, 32-bit)";
+    provider_ = std::make_unique<canmatik::J2534Provider>();
+#endif
+    log_.line("backend: %s", provider_note_.c_str());
+    refresh_devices();
+}
+
+App::~App()
+{
+    cancel_.store(true);
+    join_worker();
+}
+
+void App::join_worker()
+{
+    if (worker_.joinable())
+    {
+        worker_.join();
+    }
+}
+
+void App::set_status(const std::string& s)
+{
+    std::lock_guard<std::mutex> lock(status_mu_);
+    status_ = s;
+}
+
+void App::set_progress(double f)
+{
+    progress_.store(f < 0.0 ? 0.0 : (f > 1.0 ? 1.0 : f));
+}
+
+void App::refresh_devices()
+{
+    devices_.clear();
+    if (!provider_)
+    {
+        return;
+    }
+    try
+    {
+        devices_ = provider_->enumerate();
+    }
+    catch (const std::exception& e)
+    {
+        log_.line("adapter enumeration failed: %s", e.what());
+        return;
+    }
+    log_.line("%zu adapter(s) found", devices_.size());
+    for (std::size_t i = 0; i < devices_.size(); ++i)
+    {
+        log_.line("  [%zu] %s", i, devices_[i].name.c_str());
+    }
+    if (device_ >= static_cast<int>(devices_.size()))
+    {
+        device_ = 0;
+    }
+}
+
+void App::start(const char* what, std::function<void()> work)
+{
+    if (busy_.load())
+    {
+        return;
+    }
+    join_worker();
+    busy_.store(true);
+    cancel_.store(false);
+    progress_.store(0.0);
+    action_ = what;
+    log_.line("--- %s ---", what);
+    worker_ = std::thread(
+        [this, work = std::move(work)]()
+        {
+            try
+            {
+                work();
+            }
+            catch (const std::exception& e)
+            {
+                log_.line("EXCEPTION: %s", e.what());
+                set_status(std::string("failed: ") + e.what());
+            }
+            busy_.store(false);
+        });
+}
+
+bool App::ready_to_talk()
+{
+    if (!provider_)
+    {
+        log_.line("no J2534 provider: %s", provider_note_.c_str());
+        return false;
+    }
+    if (devices_.empty())
+    {
+        log_.line("no adapter selected - plug one in and press Refresh");
+        return false;
+    }
+    return true;
+}
+
+void App::load_rom(const std::string& path)
+{
+    std::ifstream f(path, std::ios::binary);
+    if (!f)
+    {
+        log_.line("cannot open %s", path.c_str());
+        return;
+    }
+    rom_.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    rom_path_ = path;
+    log_.line("loaded %s (%zu bytes)", path.c_str(), rom_.size());
+    describe_rom();
+}
+
+void App::save_rom(const std::string& path)
+{
+    std::ofstream f(path, std::ios::binary);
+    if (!f)
+    {
+        log_.line("cannot write %s", path.c_str());
+        return;
+    }
+    f.write(reinterpret_cast<const char*>(rom_.data()), static_cast<std::streamsize>(rom_.size()));
+    f.close();
+    rom_path_ = path;
+    log_.line("saved %s (%zu bytes)", path.c_str(), rom_.size());
+}
+
+void App::describe_rom()
+{
+    if (rom_.empty())
+    {
+        rom_summary_.clear();
+        rom_checksums_ok_ = false;
+        return;
+    }
+    const auto info = canmatik::mx5::identify(rom_);
+    rom_checksums_ok_ = info.checksums_valid;
+    char buf[256];
+    std::snprintf(buf, sizeof(buf), "%zu bytes   cal-id %s   %zu checksum ranges: %s", rom_.size(),
+                  info.cal_id.empty() ? "(unknown)" : info.cal_id.c_str(), info.checksum_count,
+                  info.checksums_valid ? "all valid" : "MISMATCH");
+    rom_summary_ = buf;
+
+    if (const auto sec = canmatik::mx5::find_security_block(rom_))
+    {
+        std::string salt(sec->salt.begin(), sec->salt.end());
+        log_.line("security block at 0x%05X: salt \"%s\" %s", static_cast<unsigned>(sec->offset), salt.c_str(),
+                  sec->is_stock ? "(stock Mazda key)" : "(custom)");
+    }
+}
+
+void App::do_validate()
+{
+    if (rom_.empty())
+    {
+        log_.line("no ROM loaded");
+        return;
+    }
+    const auto entries = canmatik::mx5::checksum_entries(rom_);
+    std::size_t bad = 0;
+    for (const auto& e : entries)
+    {
+        if (!e.ok())
+        {
+            ++bad;
+            log_.line("  %06X-%06X stored %08X computed %08X  MISMATCH", e.start, e.end, e.stored, e.computed);
+        }
+    }
+    rom_checksums_ok_ = (bad == 0);
+    log_.line("validate: %zu range(s), %zu mismatch(es)%s", entries.size(), bad,
+              bad == 0 ? " - the ECU would accept this image" : "");
+    describe_rom();
+    set_status(bad == 0 ? "ROM valid" : "ROM has bad checksums");
+}
+
+void App::do_fix_checksums()
+{
+    if (rom_.empty())
+    {
+        log_.line("no ROM loaded");
+        return;
+    }
+    for (const auto& e : canmatik::mx5::checksum_entries(rom_))
+    {
+        if (!e.ok())
+        {
+            log_.line("  %06X-%06X stored %08X -> %08X", e.start, e.end, e.stored, e.computed);
+        }
+    }
+    const std::size_t n = canmatik::mx5::correct_checksums(rom_);
+    log_.line("fixed %zu checksum(s)", n);
+    describe_rom();
+    set_status(n ? "checksums corrected (not yet saved)" : "nothing to fix");
+}
+
+void App::do_show_key()
+{
+    if (rom_.empty())
+    {
+        log_.line("no ROM loaded");
+        return;
+    }
+    const auto sec = canmatik::mx5::find_security_block(rom_);
+    if (!sec)
+    {
+        log_.line("no security block found in this ROM");
+        return;
+    }
+    std::string salt(sec->salt.begin(), sec->salt.end());
+    log_.line("security block at 0x%05X", static_cast<unsigned>(sec->offset));
+    log_.line("  salt: \"%s\"  (%02X %02X %02X %02X %02X)", salt.c_str(), sec->salt[0], sec->salt[1], sec->salt[2],
+              sec->salt[3], sec->salt[4]);
+    log_.line("  lfsr: %02X %02X %02X   %s", sec->lfsr[0], sec->lfsr[1], sec->lfsr[2],
+              sec->is_stock ? "stock Mazda key" : "custom key");
+}
+
+void App::do_set_key()
+{
+    if (rom_.empty())
+    {
+        log_.line("no ROM loaded");
+        return;
+    }
+    const std::string text = new_salt_;
+    if (text.size() != 5)
+    {
+        log_.line("the new password must be exactly 5 characters (got %zu)", text.size());
+        set_status("password must be 5 characters");
+        return;
+    }
+    const auto current = canmatik::mx5::find_security_block(rom_);
+    if (!current)
+    {
+        log_.line("no security block found in this ROM");
+        return;
+    }
+    std::array<uint8_t, 5> salt{};
+    std::copy(text.begin(), text.end(), salt.begin());
+    const auto sec = canmatik::mx5::set_security_block(rom_, salt, current->lfsr);
+    if (!sec)
+    {
+        log_.line("could not write the security block");
+        return;
+    }
+    log_.line("password set to \"%s\" at 0x%05X", text.c_str(), static_cast<unsigned>(sec->offset));
+    const std::size_t n = canmatik::mx5::correct_checksums(rom_);
+    log_.line("checksums re-corrected (%zu)", n);
+    describe_rom();
+    set_status("password changed (not yet saved)");
+}
+
+void App::do_reset_key()
+{
+    if (rom_.empty())
+    {
+        log_.line("no ROM loaded");
+        return;
+    }
+    const auto sec = canmatik::mx5::reset_security_block(rom_);
+    if (!sec)
+    {
+        log_.line("no security block found in this ROM");
+        return;
+    }
+    log_.line("password reset to the stock Mazda key at 0x%05X", static_cast<unsigned>(sec->offset));
+    const std::size_t n = canmatik::mx5::correct_checksums(rom_);
+    log_.line("checksums re-corrected (%zu)", n);
+    describe_rom();
+    set_status("password reset (not yet saved)");
+}
+
+void App::do_read()
+{
+    const std::string out = file_dialog(true, "Save the ROM read from the ECU", stamped_name().c_str());
+    if (out.empty())
+    {
+        return;
+    }
+    const int idx = device_;
+    const std::vector<uint8_t> salt = salt_bytes(ecu_salt_);
+
+    start("Read ROM from ECU",
+          [this, out, idx, salt]()
+          {
+              canmatik::mx5studio::Mx5Session session;
+              session.set_provider(provider_.get());
+              session.set_trace_dir(exe_dir());
+              session.set_key_salt(salt);
+              session.set_log([this](Severity s, const std::string& m)
+                              { log_.line("%s%s", s == Severity::Info ? "" : severity_name(s), m.c_str()); });
+
+              set_status("connecting");
+              if (auto r = session.connect(devices_[static_cast<std::size_t>(idx)]); !r)
+              {
+                  log_.line("connect failed: %s", r.error().c_str());
+                  set_status("connect failed");
+                  return;
+              }
+              set_status("reading");
+              auto rom = session.read_rom(
+                  [this](const Progress& p)
+                  {
+                      set_progress(p.fraction());
+                      set_status(p.stage);
+                      return !cancel_.load();
+                  });
+              session.disconnect();
+              if (!rom)
+              {
+                  log_.line("read failed: %s", rom.error().c_str());
+                  set_status("read failed");
+                  return;
+              }
+              std::ofstream f(out, std::ios::binary);
+              if (f)
+              {
+                  f.write(reinterpret_cast<const char*>(rom->data()), static_cast<std::streamsize>(rom->size()));
+                  f.close();
+                  log_.line("saved %s (%zu bytes)", out.c_str(), rom->size());
+              }
+              else
+              {
+                  log_.line("cannot write %s", out.c_str());
+              }
+              {
+                  std::lock_guard<std::mutex> lock(pending_mu_);
+                  pending_rom_ = std::move(*rom);
+                  pending_path_ = out;
+              }
+              pending_ready_.store(true);
+              set_progress(1.0);
+              set_status("read complete");
+          });
+}
+
+void App::do_write()
+{
+    if (rom_.size() != canmatik::mx5::kNcRomSize)
+    {
+        log_.line("load a %zu-byte ROM first", canmatik::mx5::kNcRomSize);
+        return;
+    }
+    const int idx = device_;
+    const std::vector<uint8_t> salt = salt_bytes(ecu_salt_);
+    const bool fix = fix_before_write_;
+    const bool verify = verify_after_write_;
+
+    start("Write ROM to ECU",
+          [this, idx, salt, fix, verify]()
+          {
+              std::vector<uint8_t> image = rom_;
+              if (fix)
+              {
+                  for (const auto& e : canmatik::mx5::checksum_entries(image))
+                  {
+                      if (!e.ok())
+                      {
+                          log_.line("checksum %06X-%06X stored %08X -> %08X", e.start, e.end, e.stored, e.computed);
+                      }
+                  }
+                  const std::size_t n = canmatik::mx5::correct_checksums(image);
+                  log_.line("%zu checksum(s) corrected before writing", n);
+              }
+              else if (!canmatik::mx5::checksums_valid(image))
+              {
+                  log_.line("REFUSING: the image's checksums are invalid and correction is switched off");
+                  set_status("bad checksums - refused");
+                  return;
+              }
+
+              canmatik::mx5studio::Mx5Session session;
+              session.set_provider(provider_.get());
+              session.set_trace_dir(exe_dir());
+              session.set_key_salt(salt);
+              session.set_log([this](Severity s, const std::string& m)
+                              { log_.line("%s%s", s == Severity::Info ? "" : severity_name(s), m.c_str()); });
+
+              set_status("connecting");
+              if (auto r = session.connect(devices_[static_cast<std::size_t>(idx)]); !r)
+              {
+                  log_.line("connect failed: %s", r.error().c_str());
+                  set_status("connect failed");
+                  return;
+              }
+
+              if (auto v = session.battery_voltage(); v)
+              {
+                  log_.line("battery: %.2f V", *v);
+              }
+              if (auto rpm = session.engine_rpm(); rpm)
+              {
+                  log_.line("engine rpm: %d", *rpm);
+              }
+              const std::string ecu_cal = session.ecu_cal_id();
+              log_.line("ECU cal-id: %s", ecu_cal.empty() ? "(unknown)" : ecu_cal.c_str());
+
+              const char* program_stage = canmatik::mx5::stage_name(canmatik::mx5::WriteStage::Program);
+              std::size_t blocks = 0;
+              std::size_t last_done = 0;
+
+              set_status("writing");
+              auto report = session.write_rom_via_sbl(
+                  image,
+                  [&](const Progress& p)
+                  {
+                      set_progress(p.fraction());
+                      set_status(p.stage);
+                      if (p.stage == program_stage && p.done > last_done)
+                      {
+                          const uint32_t addr =
+                              canmatik::mx5::kMinFlashStart + static_cast<uint32_t>(blocks) * 0x400u;
+                          if (addr + 0x400u <= image.size())
+                          {
+                              log_.line("block %06X  sum %08X  programmed", addr, block_sum(&image[addr], 0x400));
+                          }
+                          ++blocks;
+                          last_done = p.done;
+                      }
+                      return !cancel_.load();
+                  });
+
+              for (const std::string& n : report.notes)
+              {
+                  log_.line("note: %s", n.c_str());
+              }
+              if (report.resent_blocks != 0)
+              {
+                  log_.line("%zu block(s) reached the loader stale and were re-sent", report.resent_blocks);
+              }
+              if (!report.capture_path.empty())
+              {
+                  log_.line("CAN trace: %s", report.capture_path.c_str());
+              }
+
+              if (!report.ok)
+              {
+                  log_.line("WRITE FAILED at stage '%s': %s", canmatik::mx5::stage_name(report.reached),
+                            report.error.c_str());
+                  const std::string why = canmatik::mx5::describe_sbl_exception(
+                      report.error, canmatik::mx5::embedded_sbl().size());
+                  if (!why.empty())
+                  {
+                      log_.raw(why);
+                  }
+                  const std::string vfy = canmatik::mx5::describe_sbl_verify_failure(report.error);
+                  if (!vfy.empty())
+                  {
+                      log_.raw(vfy);
+                  }
+                  const std::string fz = canmatik::mx5::describe_fztat_status(report.error);
+                  if (!fz.empty())
+                  {
+                      log_.raw(fz);
+                  }
+                  if (report.ecu_may_be_partial)
+                  {
+                      log_.line("THE ECU MAY BE PARTIALLY WRITTEN. Do NOT switch the ignition off: run the "
+                                "post-mortem first (mx5rw write --image <rom> --postmortem).");
+                  }
+                  session.disconnect();
+                  set_status("WRITE FAILED");
+                  return;
+              }
+
+              log_.line("write accepted: %u bytes streamed", static_cast<unsigned>(report.length));
+              set_progress(1.0);
+
+              if (!verify)
+              {
+                  session.disconnect();
+                  set_status("write accepted (not verified)");
+                  return;
+              }
+
+              log_.line("verifying: reading the ROM back");
+              set_status("verifying");
+              set_progress(0.0);
+              auto back = session.read_rom(
+                  [this](const Progress& p)
+                  {
+                      set_progress(p.fraction());
+                      set_status("verifying - " + p.stage);
+                      return !cancel_.load();
+                  });
+              session.disconnect();
+              if (!back)
+              {
+                  log_.line("verify read failed: %s", back.error().c_str());
+                  log_.line("the write was accepted; cycle the ignition and read the ROM back by hand");
+                  set_status("written, verify read failed");
+                  return;
+              }
+              std::size_t diff = 0;
+              std::size_t first = 0;
+              for (std::size_t i = 0; i < image.size() && i < back->size(); ++i)
+              {
+                  if (image[i] != (*back)[i])
+                  {
+                      if (diff == 0)
+                      {
+                          first = i;
+                      }
+                      ++diff;
+                  }
+              }
+              if (diff == 0)
+              {
+                  log_.line("VERIFIED: the ECU holds exactly the image that was written");
+                  set_status("verified");
+              }
+              else
+              {
+                  log_.line("VERIFY MISMATCH: %zu byte(s) differ, first at 0x%05X", diff,
+                            static_cast<unsigned>(first));
+                  set_status("verify mismatch");
+              }
+          });
+}
+
+void App::draw_device_panel()
+{
+    ImGui::SeparatorText("ECU");
+    ImGui::TextDisabled("%s", provider_note_.c_str());
+
+    ImGui::BeginDisabled(busy_.load());
+    if (devices_.empty())
+    {
+        ImGui::TextDisabled("no adapter found");
+    }
+    else
+    {
+        std::vector<const char*> names;
+        names.reserve(devices_.size());
+        for (const auto& d : devices_)
+        {
+            names.push_back(d.name.c_str());
+        }
+        ImGui::SetNextItemWidth(280);
+        ImGui::Combo("adapter", &device_, names.data(), static_cast<int>(names.size()));
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Refresh"))
+    {
+        refresh_devices();
+    }
+
+    ImGui::SetNextItemWidth(280);
+    ImGui::InputText("ECU password", ecu_salt_, sizeof(ecu_salt_));
+    ImGui::SameLine();
+    ImGui::TextDisabled("(?)");
+    if (ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip("SecurityAccess salt, 5 characters.\nLeave empty for the stock Mazda key.");
+    }
+    ImGui::EndDisabled();
+}
+
+void App::draw_rom_panel()
+{
+    ImGui::SeparatorText("ROM");
+    ImGui::BeginDisabled(busy_.load());
+    if (ImGui::Button("Browse..."))
+    {
+        const std::string p = file_dialog(false, "Open a ROM image", nullptr);
+        if (!p.empty())
+        {
+            load_rom(p);
+        }
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(rom_.empty());
+    if (ImGui::Button("Save as..."))
+    {
+        const std::string p = file_dialog(true, "Save the ROM image", rom_path_.c_str());
+        if (!p.empty())
+        {
+            save_rom(p);
+        }
+    }
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+
+    if (rom_.empty())
+    {
+        ImGui::TextDisabled("no image loaded");
+        return;
+    }
+    ImGui::TextWrapped("%s", rom_path_.c_str());
+    if (rom_checksums_ok_)
+    {
+        ImGui::TextColored(ImVec4(0.55f, 0.78f, 0.55f, 1.0f), "%s", rom_summary_.c_str());
+    }
+    else
+    {
+        ImGui::TextColored(ImVec4(0.90f, 0.70f, 0.35f, 1.0f), "%s", rom_summary_.c_str());
+    }
+}
+
+void App::draw_actions_panel()
+{
+    const bool idle = !busy_.load();
+    const bool have_rom = rom_.size() == canmatik::mx5::kNcRomSize;
+
+    ImGui::SeparatorText("ROM tools");
+    ImGui::BeginDisabled(!idle || rom_.empty());
+    if (ImGui::Button("Validate", ImVec2(120, 0)))
+    {
+        do_validate();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Fix checksums", ImVec2(140, 0)))
+    {
+        do_fix_checksums();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Show password", ImVec2(140, 0)))
+    {
+        do_show_key();
+    }
+
+    ImGui::SetNextItemWidth(160);
+    ImGui::InputText("new password", new_salt_, sizeof(new_salt_));
+    ImGui::SameLine();
+    if (ImGui::Button("Set", ImVec2(70, 0)))
+    {
+        do_set_key();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Reset to stock", ImVec2(140, 0)))
+    {
+        do_reset_key();
+    }
+    ImGui::EndDisabled();
+
+    ImGui::SeparatorText("ECU");
+    ImGui::BeginDisabled(!idle);
+    if (ImGui::Button("Read ROM from ECU", ImVec2(220, 34)))
+    {
+        if (ready_to_talk())
+        {
+            do_read();
+        }
+    }
+    ImGui::EndDisabled();
+
+    ImGui::Checkbox("correct checksums before writing", &fix_before_write_);
+    ImGui::Checkbox("read back and verify after writing", &verify_after_write_);
+    ImGui::Checkbox("I understand a failed write can brick this ECU", &confirm_write_);
+
+    ImGui::BeginDisabled(!idle || !have_rom || !confirm_write_);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.11f, 0.13f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.70f, 0.14f, 0.16f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.80f, 0.18f, 0.20f, 1.0f));
+    if (ImGui::Button("WRITE ROM TO ECU", ImVec2(220, 34)))
+    {
+        if (ready_to_talk())
+        {
+            do_write();
+        }
+    }
+    ImGui::PopStyleColor(3);
+    ImGui::EndDisabled();
+
+    if (busy_.load())
+    {
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(100, 34)))
+        {
+            cancel_.store(true);
+            log_.line("cancel requested");
+        }
+    }
+}
+
+void App::draw_progress()
+{
+    std::string status;
+    {
+        std::lock_guard<std::mutex> lock(status_mu_);
+        status = status_;
+    }
+    ImGui::SeparatorText("Status");
+    ImGui::ProgressBar(static_cast<float>(progress_.load()), ImVec2(-1, 22));
+    if (busy_.load())
+    {
+        ImGui::Text("%s: %s", action_.c_str(), status.c_str());
+    }
+    else
+    {
+        ImGui::TextDisabled("%s", status.c_str());
+    }
+}
+
+void App::draw_log()
+{
+    ImGui::SeparatorText("Log");
+    if (ImGui::Button("Copy all"))
+    {
+        ImGui::SetClipboardText(log_cache_.c_str());
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Clear"))
+    {
+        log_.clear();
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox("follow", &log_follow_);
+    ImGui::SameLine();
+    ImGui::TextDisabled("also written to mx5rw.log");
+
+    if (log_.take_dirty())
+    {
+        log_cache_ = log_.snapshot();
+    }
+    ImGui::InputTextMultiline("##log", log_cache_.data(), log_cache_.size() + 1, ImVec2(-1, -1),
+                              ImGuiInputTextFlags_ReadOnly);
+}
+
+void App::take_pending_rom()
+{
+    if (!pending_ready_.load())
+    {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(pending_mu_);
+        rom_ = std::move(pending_rom_);
+        rom_path_ = pending_path_;
+        pending_rom_.clear();
+    }
+    pending_ready_.store(false);
+    describe_rom();
+}
+
+void App::draw()
+{
+    take_pending_rom();
+
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(vp->WorkPos);
+    ImGui::SetNextWindowSize(vp->WorkSize);
+    ImGui::Begin("mx5rw", nullptr,
+                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus);
+
+    ImGui::BeginChild("left", ImVec2(430, 0), ImGuiChildFlags_Border);
+    draw_device_panel();
+    draw_rom_panel();
+    draw_actions_panel();
+    draw_progress();
+    ImGui::EndChild();
+
+    ImGui::SameLine();
+    ImGui::BeginChild("right", ImVec2(0, 0), ImGuiChildFlags_Border);
+    draw_log();
+    ImGui::EndChild();
+
+    ImGui::End();
+}
+
+} // namespace mx5gui

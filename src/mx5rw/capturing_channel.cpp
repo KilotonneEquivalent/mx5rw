@@ -1,5 +1,10 @@
-/// @file capturing_channel.cpp
-/// @see capturing_channel.h
+/*
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ *
+ * Free for any noncommercial purpose. Commercial use requires a separate
+ * licence: contact ookami@mail.ru. See LICENSE.
+ */
 
 #include "mx5rw/capturing_channel.h"
 
@@ -36,7 +41,7 @@ void write_asc_record(std::ostream& f, const CapturingChannel::Record& r)
 {
     const CanFrame& fr = r.frame;
     const bool ext = fr.type == FrameType::Extended || fr.type == FrameType::FD;
-    // Vector convention: 29-bit ids carry a trailing 'x'.
+
     char id[16];
     if (ext)
     {
@@ -56,13 +61,12 @@ void write_asc_record(std::ostream& f, const CapturingChannel::Record& r)
     }
     if (!bytes.empty())
     {
-        bytes.pop_back(); // trailing space
+        bytes.pop_back();
     }
 
-    // <time> <channel> <id> <dir> d <dlc> <bytes>
     char line[160];
-    std::snprintf(line, sizeof(line), "%11.6f %d  %-15s %s   d %d ", r.t_s,
-                  static_cast<int>(fr.channel_id) + 1, id, r.tx ? "Tx" : "Rx", static_cast<int>(fr.dlc));
+    std::snprintf(line, sizeof(line), "%11.6f %d  %-15s %s   d %d ", r.t_s, static_cast<int>(fr.channel_id) + 1, id,
+                  r.tx ? "Tx" : "Rx", static_cast<int>(fr.dlc));
     f << line << bytes << "\n";
 }
 } // namespace
@@ -113,9 +117,7 @@ void CapturingChannel::record(bool tx, const CanFrame& frame)
     if (live_file_.is_open() && live_error_.empty())
     {
         write_asc_record(live_file_, records_.back());
-        // This is deliberately synchronous. Destructive traces are small while
-        // the loader is staged, and once erase/program begins durability matters
-        // more than saving a disk flush between diagnostic requests.
+
         live_file_.flush();
         if (!live_file_)
         {
@@ -126,8 +128,7 @@ void CapturingChannel::record(bool tx, const CanFrame& frame)
 
 void CapturingChannel::write(const CanFrame& frame)
 {
-    // Record before delegating: even if the write throws, the attempt is on
-    // record — which is precisely what you want when a write is what failed.
+
     record(true, frame);
     inner_.write(frame);
 }
@@ -144,9 +145,7 @@ std::vector<CanFrame> CapturingChannel::read(uint32_t timeout_ms)
 
 namespace
 {
-// Build a marker frame from a PDU: the id plus its leading bytes, dlc-clamped.
-// It is not a real bus frame — the adapter segmented the PDU itself — but it
-// keeps the .asc trace anchored to the conversation.
+
 CanFrame pdu_marker(uint32_t id, const std::vector<uint8_t>& pdu)
 {
     CanFrame f{};
@@ -161,8 +160,7 @@ CanFrame pdu_marker(uint32_t id, const std::vector<uint8_t>& pdu)
 }
 } // namespace
 
-Result<void> CapturingChannel::sendHwIsoTp(uint32_t tx_id, uint32_t rx_id,
-                                           const std::vector<uint8_t>& pdu)
+Result<void> CapturingChannel::sendHwIsoTp(uint32_t tx_id, uint32_t rx_id, const std::vector<uint8_t>& pdu)
 {
     hw_rx_id_ = rx_id;
     record(true, pdu_marker(tx_id, pdu));
@@ -251,8 +249,6 @@ Result<void> CapturingChannel::save_asc(const std::string& path) const
         return Result<void>::error("cannot write " + path);
     }
 
-    // A minimal but valid Vector ASCII header. `base hex` / `timestamps
-    // absolute` is what every parser keys on.
     write_asc_header(f);
     for (const Record& r : records_)
     {

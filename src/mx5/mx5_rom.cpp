@@ -1,11 +1,10 @@
-/// @file mx5_rom.cpp
-/// @see mx5_rom.h
-///
-/// Algorithms recovered from the romdrop decompile:
-///   - checksum_range      FUN_00401482 : 0x5AA5A55A - Σ big-endian words
-///   - correct_checksums   FUN_004014b7 : walk the table at 0xFF650, fix entries
-///   - crc32               FUN_00405adb : standard CRC32, poly 0xEDB88320
-///   - apply_patch         FUN @0x40432c: patched[i] ^= patch[i] for i in [0x2000,size)
+/*
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ *
+ * Free for any noncommercial purpose. Commercial use requires a separate
+ * licence: contact ookami@mail.ru. See LICENSE.
+ */
 
 #include "mx5/mx5_rom.h"
 
@@ -38,23 +37,19 @@ std::vector<ChecksumEntry> checksum_entries(const std::vector<uint8_t>& rom)
     {
         return out;
     }
-    // Entries are {start,end,checksum} big-endian u32; the table runs to the end
-    // marker, one entry every 12 bytes.
+
     for (std::size_t p = kNcChecksumTableBegin; p + 12 <= kNcChecksumTableEnd; p += 12)
     {
         ChecksumEntry e;
         e.start = read_be32(&rom[p]);
         e.end = read_be32(&rom[p + 4]);
         e.stored = read_be32(&rom[p + 8]);
-        // A blank/terminated slot has no sane range; stop there.
+
         if (e.start >= e.end || e.end >= rom.size())
         {
             break;
         }
-        // `end` in the ROM table is the INCLUSIVE last byte of the range (the
-        // stock LFH9ED entries end at ...FFF), so the exclusive-end helper is
-        // given end + 1. Treating it as exclusive drops the final word of every
-        // range and yields checksums the ECU rejects.
+
         e.computed = checksum_range(rom, e.start, static_cast<std::size_t>(e.end) + 1);
         out.push_back(e);
     }
@@ -93,11 +88,11 @@ std::size_t correct_checksums(std::vector<uint8_t>& rom)
         {
             break;
         }
-        // `end` is inclusive — see checksum_entries().
+
         const uint32_t computed = checksum_range(rom, start, static_cast<std::size_t>(end) + 1);
         if (read_be32(&rom[p + 8]) != computed)
         {
-            // Write it back big-endian.
+
             rom[p + 8] = static_cast<uint8_t>(computed >> 24);
             rom[p + 9] = static_cast<uint8_t>(computed >> 16);
             rom[p + 10] = static_cast<uint8_t>(computed >> 8);
@@ -134,7 +129,6 @@ uint32_t identity_crc(const std::vector<uint8_t>& rom)
 namespace
 {
 
-/// True when `n` bytes at `at` are all printable ASCII.
 bool printable(const std::vector<uint8_t>& rom, std::size_t at, std::size_t n)
 {
     if (at + n > rom.size())
@@ -165,7 +159,6 @@ std::string text_at(const std::vector<uint8_t>& rom, std::size_t at, std::size_t
     return s;
 }
 
-/// The block stamps its build date as three BCD bytes: yy mm dd.
 std::string bcd_date(const std::vector<uint8_t>& rom, std::size_t at)
 {
     if (at + 3 > rom.size())
@@ -201,9 +194,6 @@ RomIdentityBlock find_identity(const std::vector<uint8_t>& rom)
     RomIdentityBlock out;
     static const std::string kMarker = "Copr.DENSO";
 
-    // Search backwards: the boot area carries an earlier block of the same
-    // layout with the cal-id field blanked to 0xFF, and taking that one would
-    // report every calibration in the family as unidentifiable.
     std::size_t found = std::string::npos;
     if (rom.size() >= kMarker.size())
     {
@@ -232,8 +222,7 @@ RomIdentityBlock find_identity(const std::vector<uint8_t>& rom)
     out.found = true;
     out.address = found;
     out.cal_id = text_at(rom, found + kNcIdCal, kNcCalIdLength);
-    // The ROM writes a blank sixth character as `_`; every external reference
-    // writes `0`. Normalise so catalog and definition lookups just work.
+
     for (char& c : out.cal_id)
     {
         if (c == '_')
@@ -272,10 +261,10 @@ NcGeneration nc_generation(const std::vector<uint8_t>& rom)
     }
     switch (rom[kGenOffset])
     {
-    case 0x35: // '5'
+    case 0x35:
         return NcGeneration::NC1;
-    case 0x36: // '6'
-    case 0x37: // '7'
+    case 0x36:
+    case 0x37:
         return NcGeneration::NC2;
     default:
         return NcGeneration::Unknown;
@@ -311,8 +300,6 @@ Result<std::vector<uint8_t>> apply_patch(const std::vector<uint8_t>& stock, cons
         return Result<std::vector<uint8_t>>::error("patch does not begin with a cal-id");
     }
 
-    // patched = stock XOR patch over [0x2000, size); the header region is left
-    // untouched. Then re-derive the internal checksums so the ECU accepts it.
     std::vector<uint8_t> out = stock;
     for (std::size_t i = kNcCrcStart; i < out.size(); ++i)
     {
@@ -324,8 +311,7 @@ Result<std::vector<uint8_t>> apply_patch(const std::vector<uint8_t>& stock, cons
 
 Result<CrcCatalog> CrcCatalog::parse(const std::vector<uint8_t>& b)
 {
-    // 4-byte big-endian module id, then 18-byte records: 6-char cal-id + three
-    // big-endian CRC32s (factory, patch, patched).
+
     if (b.size() < 4 || (b.size() - 4) % 18 != 0)
     {
         return Result<CrcCatalog>::error("romdrop.crc: bad size " + std::to_string(b.size()));

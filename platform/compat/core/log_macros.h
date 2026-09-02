@@ -1,13 +1,12 @@
-#pragma once
+/*
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ *
+ * Free for any noncommercial purpose. Commercial use requires a separate
+ * licence: contact ookami@mail.ru. See LICENSE.
+ */
 
-/// @file log_macros.h
-/// Standalone (tinylog-free) stub of CANmatik's logging macros, used only when
-/// the mx5rw submodule builds its bundled J2534 platform on its own. CANmatik's
-/// real log_macros.h wraps TinyLog; here the transport just runs quiet, so the
-/// vendored platform needs nothing but cansdk and the Win32 API.
-///
-/// Every LOG_* the platform uses expands to a no-op that still consumes its
-/// arguments in an unevaluated context, so they compile without warnings.
+#pragma once
 
 #define MX5RW_LOG_SINK(...) (void)sizeof(#__VA_ARGS__)
 

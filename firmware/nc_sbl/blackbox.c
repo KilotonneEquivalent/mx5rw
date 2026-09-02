@@ -1,7 +1,9 @@
 /*
- * blackbox.c — see blackbox.h. The live record is kept in .bss and mirrored to
- * two fixed RAM addresses on every change, so a hang or watchdog reset at any
- * point leaves the last committed phase readable after the re-upload.
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ *
+ * Free for any noncommercial purpose. Commercial use requires a separate
+ * licence: contact ookami@mail.ru. See LICENSE.
  */
 
 #include "blackbox.h"
@@ -10,8 +12,6 @@
 
 extern void wdt_service(void);
 
-/* Just below the loader image, and low RAM above the F-ZTAT download slots.
- * IO() keeps them real on hardware and inside the sim's scratch window. */
 #define BB_PRIMARY IO(0xFFFF7FC0u)
 #define BB_MIRROR IO(0xFFFF1FC0u)
 
@@ -54,9 +54,6 @@ static void commit(void)
 
 void bb_init(void)
 {
-    /* The reset/flash registers as the loader found them. RSTCSR.WOVF is the one
-     * bit that says "a watchdog reset happened since power-on"; wdt_init clears
-     * it moments later, so it has to be captured here. */
     const uint32_t snapshot = ((uint32_t)r8(WDT_RSTCSR_READ) << 24) | ((uint32_t)r8(WDT_TCSR_READ) << 16) |
                               ((uint32_t)r8(FCCS) << 8) | (uint32_t)r8(FTDAR);
 

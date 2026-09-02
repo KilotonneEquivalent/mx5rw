@@ -1,14 +1,10 @@
-// mx5rw write — BENCH write harness for the Mazda NC (Denso SH7058) SBL flash path.
-//
-// **DESTRUCTIVE.** Drives a full calibration-region write (0x2000..end) on an NC
-// PCM by uploading the clean-room loader embedded from assets/nc_sbl.bin and
-// streaming the image. The CLI deliberately has no runtime loader override: the
-// reviewed host and firmware artifacts stay versioned and tested as one unit.
-//
-// SAFETY: a failed write mid-erase BRICKS the ECU. Run ONLY on a bench/sacrificial
-// PCM with a known-good recovery (romdrop over the bench header) staged. A real
-// write requires the explicit --write flag; pre-flight refuses a running
-// engine, a battery under 11 V, or a calibration-id mismatch.
+/*
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ *
+ * Free for any noncommercial purpose. Commercial use requires a separate
+ * licence: contact ookami@mail.ru. See LICENSE.
+ */
 
 #include <cctype>
 #include <cstdint>
@@ -23,7 +19,7 @@
 #include "mx5rw/cli_log.h"
 #include "mx5rw/progress.h"
 #include "mx5rw/session.h"
-#include "mx5/mx5_sdk.h" // cansdk bridge (IDeviceProvider); self-contained, no CANmatik glue
+#include "mx5/mx5_sdk.h"
 
 #ifdef _WIN32
 #if defined(_WIN64) || defined(__x86_64__)
@@ -51,10 +47,6 @@ std::vector<uint8_t> read_file(const std::string& path, std::string& err)
     return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
-// Our loader answers every flash failure as `7F 36 <nrc> <4 bytes>`: the F-ZTAT
-// routine's raw FPFR, for NRC 0x67 the CPU exception vector + PC, for NRC 0x68
-// the flash address that did not read back. The library decodes all three
-// (mx5_postmortem.h); this just picks whichever applies.
 std::string explain_loader_error(const std::string& err)
 {
     const std::size_t sbl_size = canmatik::mx5::embedded_sbl().size();
@@ -95,8 +87,7 @@ std::unique_ptr<canmatik::IDeviceProvider> make_provider(std::string& note)
 
 int usage()
 {
-    say(
-        "mx5rw write — BENCH write harness (DESTRUCTIVE). Uses the embedded NC SBL.\n\n"
+    say("mx5rw write — BENCH write harness (DESTRUCTIVE). Uses the embedded NC SBL.\n\n"
         "  mx5rw write --image <rom.bin> [options] --write\n\n"
         "  --image PATH          the 1 MB ROM to flash (checksums auto-corrected unless --no-checksum-fix)\n"
         "  --device N|NAME       adapter index or name (default: first found)\n"
@@ -120,9 +111,6 @@ int usage()
 
 } // namespace
 
-// The write entry point for the unified mx5rw CLI: flashes the whole calibration
-// region (or, with --diff, the differential span). argv is the usual vector;
-// parsing starts at argv[1], so the dispatcher passes argv+1.
 int cmd_write(int argc, char** argv)
 {
     std::string image_path, device_sel, diff_path;
@@ -132,23 +120,41 @@ int cmd_write(int argc, char** argv)
         std::string a = argv[i];
         auto next = [&]() { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
         if (a == "--image")
+        {
             image_path = next();
+        }
         else if (a == "--device")
+        {
             device_sel = next();
+        }
         else if (a == "--reset")
+        {
             reset = true;
+        }
         else if (a == "--postmortem")
+        {
             postmortem = true;
+        }
         else if (a == "--allow-cal-mismatch")
+        {
             allow_cal = true;
+        }
         else if (a == "--no-checksum-fix")
+        {
             fix_checksums = false;
+        }
         else if (a == "--diff")
+        {
             diff_path = next();
+        }
         else if (a == "--write")
+        {
             confirm = true;
+        }
         else if (a == "--help" || a == "-h")
+        {
             return usage();
+        }
         else
         {
             say("unknown argument '%s'\n\n", a.c_str());
@@ -160,7 +166,6 @@ int cmd_write(int argc, char** argv)
         return usage();
     }
 
-    // --- Load image + embedded loader (before any ECU contact) ---
     std::string err;
     std::vector<uint8_t> image = read_file(image_path, err);
     if (!err.empty())
@@ -170,24 +175,18 @@ int cmd_write(int argc, char** argv)
     }
     if (image.size() != canmatik::mx5::kNcRomSize)
     {
-        say("error: image is %zu bytes, expected %zu (a 1 MB NC ROM)\n", image.size(),
-                    canmatik::mx5::kNcRomSize);
+        say("error: image is %zu bytes, expected %zu (a 1 MB NC ROM)\n", image.size(), canmatik::mx5::kNcRomSize);
         return 1;
     }
-    // --- Checksum-correct on the host, then verify zero residual (nc-flash parity) ---
+
     if (fix_checksums)
     {
-        // Name every entry we are about to rewrite: a STOCK read of LFH9ED carries
-        // one stale entry (0xB7000-0xF3FFF, stored E2E7AA4D) that the ECU evidently
-        // tolerates, so "1 corrected" on an untouched dump is expected — but the
-        // bytes that reach the flash then differ from the file, and a read-back
-        // compare has to know where.
+
         for (const auto& e : canmatik::mx5::checksum_entries(image))
         {
             if (!e.ok())
             {
-                say("checksums: entry %06X-%06X stored %08X -> computed %08X\n", e.start, e.end, e.stored,
-                    e.computed);
+                say("checksums: entry %06X-%06X stored %08X -> computed %08X\n", e.start, e.end, e.stored, e.computed);
             }
         }
         const std::size_t n = canmatik::mx5::correct_checksums(image);
@@ -208,12 +207,8 @@ int cmd_write(int argc, char** argv)
         return 1;
     }
     say("image cal-id: %s    loader: %zu bytes (embedded clean-room SBL)\n",
-                image_cal.empty() ? "(unknown)" : image_cal.c_str(), sbl.size());
+        image_cal.empty() ? "(unknown)" : image_cal.c_str(), sbl.size());
 
-    // --- Differential flash (optional) -------------------------------------
-    // Only the erase blocks at or above the first difference get rewritten. The
-    // baseline must be what is actually IN the ECU: diffing against the wrong
-    // image leaves stale blocks below the start that we then never rewrite.
     uint32_t diff_start = canmatik::mx5::kMinFlashStart;
     if (!diff_path.empty())
     {
@@ -226,8 +221,8 @@ int cmd_write(int argc, char** argv)
         }
         if (current.size() != image.size())
         {
-            say("--diff %s is %zu bytes, expected %zu — refusing to guess\n", diff_path.c_str(),
-                        current.size(), image.size());
+            say("--diff %s is %zu bytes, expected %zu — refusing to guess\n", diff_path.c_str(), current.size(),
+                image.size());
             return 1;
         }
         if (current == image)
@@ -238,15 +233,14 @@ int cmd_write(int argc, char** argv)
         diff_start = canmatik::mx5::sbl_start_for(current, image);
         const std::size_t saved = diff_start - canmatik::mx5::kMinFlashStart;
         say("differential: flashing 0x%05X..end (%zu of %zu bytes; %zu KB left untouched)\n",
-                    static_cast<unsigned>(diff_start), image.size() - diff_start,
-                    image.size() - canmatik::mx5::kMinFlashStart, saved / 1024);
+            static_cast<unsigned>(diff_start), image.size() - diff_start, image.size() - canmatik::mx5::kMinFlashStart,
+            saved / 1024);
         if (diff_start == canmatik::mx5::kMinFlashStart)
         {
             say("  (the first difference is below the first erase block, so this is a full write)\n");
         }
     }
 
-    // --- Provider + session ---
     std::string note;
     auto provider = make_provider(note);
     say("backend: %s\n", note.c_str());
@@ -258,7 +252,7 @@ int cmd_write(int argc, char** argv)
     Mx5Session ecu;
     ecu.set_log([](Severity, const std::string& m) { say("  %s\n", m.c_str()); });
     ecu.set_provider(provider.get());
-    ecu.set_trace_dir("."); // flash-sbl-<stamp>.asc beside the working directory
+    ecu.set_trace_dir(".");
 
     auto found = ecu.devices();
     if (!found)
@@ -319,8 +313,6 @@ int cmd_write(int argc, char** argv)
         return 1;
     }
 
-    // --- Post-mortem only: no gates (the application is not running to answer
-    //     them), no write. Read the record and say what state the PCM is in. ---
     if (postmortem)
     {
         say("\n=== POST-MORTEM: reading the loader's black box (no flash is touched) ===\n");
@@ -333,7 +325,6 @@ int cmd_write(int argc, char** argv)
         return pm.ok ? 0 : 1;
     }
 
-    // --- Pre-flight gates (read BEFORE the programming session) ---
     bool gate_ok = true;
     if (auto rpm = ecu.engine_rpm(); rpm)
     {
@@ -364,13 +355,12 @@ int cmd_write(int argc, char** argv)
     if (const std::string ecu_cal = ecu.ecu_cal_id(); !ecu_cal.empty() && !image_cal.empty())
     {
         say("ECU cal-id: %s\n", ecu_cal.c_str());
-        const bool match =
-            ecu_cal.find(image_cal) != std::string::npos || image_cal.find(ecu_cal) != std::string::npos;
+        const bool match = ecu_cal.find(image_cal) != std::string::npos || image_cal.find(ecu_cal) != std::string::npos;
         if (!match)
         {
             say("%s: ECU cal-id \"%s\" != image cal-id \"%s\" (a wrong-calibration write can brick)\n",
-                        allow_cal ? "WARNING (overridden by --allow-cal-mismatch)" : "REFUSED", ecu_cal.c_str(),
-                        image_cal.c_str());
+                allow_cal ? "WARNING (overridden by --allow-cal-mismatch)" : "REFUSED", ecu_cal.c_str(),
+                image_cal.c_str());
             if (!allow_cal)
             {
                 gate_ok = false;
@@ -384,16 +374,14 @@ int cmd_write(int argc, char** argv)
     }
     say("pre-flight: OK\n");
 
-    // --- Final confirmation gate ---
     if (!confirm)
     {
         say("\n*** DESTRUCTIVE: this ERASES and REPROGRAMS the PCM (0x2000..end). ***\n"
-                    "Only run on a BENCH/sacrificial PCM with romdrop recovery staged.\n"
-                    "Pre-flight passed. Re-run with --write to actually write.\n");
+            "Only run on a BENCH/sacrificial PCM with romdrop recovery staged.\n"
+            "Pre-flight passed. Re-run with --write to actually write.\n");
         return 2;
     }
 
-    // --- Write ---
     say("\n=== WRITING via embedded loader — DO NOT interrupt power or the bus ===\n");
     say("If progress pauses during erase, wait for the tool's 60-second timeout; do not press Ctrl-C.\n");
     int last = -1;
@@ -419,9 +407,7 @@ int cmd_write(int argc, char** argv)
     {
         say("CAN trace: %s\n", report.capture_path.c_str());
     }
-    // Every block the loader had to be sent twice reached it stale (a replayed
-    // block, or the previous block's bytes under a fresh counter) somewhere on
-    // the path — harmless now, but the count is the health of the adapter.
+
     for (const std::string& note : report.notes)
     {
         say("note: %s\n", note.c_str());
@@ -442,16 +428,16 @@ int cmd_write(int argc, char** argv)
             if (auto reset_result = ecu.ecu_reset(); !reset_result)
             {
                 say("WARNING: automatic reset was not confirmed: %s\n"
-                            "The flash was accepted; cycle ignition/power manually before verification.\n",
-                            reset_result.error().c_str());
+                    "The flash was accepted; cycle ignition/power manually before verification.\n",
+                    reset_result.error().c_str());
             }
         }
         if (report.needs_power_cycle)
         {
             say("NOT verified in-session (the loader has no read service). Our loader reboots the ECU\n"
-                        "itself, but it comes up in the bootloader — cycle the ignition, then read the ROM\n"
-                        "back and byte-compare against %s.\n",
-                        image_path.c_str());
+                "itself, but it comes up in the bootloader — cycle the ignition, then read the ROM\n"
+                "back and byte-compare against %s.\n",
+                image_path.c_str());
         }
         say("Verify:  mx5rw read → save the ROM → compare to %s\n", image_path.c_str());
         return 0;
@@ -464,9 +450,7 @@ int cmd_write(int argc, char** argv)
         {
             say("  %s\n", why.c_str());
         }
-        // The loader's black box is in PCM RAM and dies with the next power
-        // cycle, so read it NOW, before telling the operator what to do next.
-        // Nothing here erases or programs.
+
         say("\n--- post-mortem: asking the PCM what the loader recorded (no flash is touched) ---\n");
         const auto pm = ecu.post_mortem(image);
         say("%s\n", canmatik::mx5::describe_post_mortem(pm, canmatik::mx5::embedded_sbl().size()).c_str());

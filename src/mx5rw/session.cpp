@@ -1,7 +1,14 @@
-/// @file session.cpp
-/// @see session.h
+/*
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ *
+ * Free for any noncommercial purpose. Commercial use requires a separate
+ * licence: contact ookami@mail.ru. See LICENSE.
+ */
 
 #include "mx5rw/session.h"
+
+#include "mx5/mx5_verify.h"
 
 #include <chrono>
 #include <cstdio>
@@ -39,7 +46,7 @@ Result<std::vector<DeviceInfo>> Mx5Session::devices()
     {
         return Result<std::vector<DeviceInfo>>::error("no transport provider set");
     }
-    // Provider backends throw; the library boundary is Result-based.
+
     try
     {
         auto list = provider_->enumerate();
@@ -67,11 +74,7 @@ Result<void> Mx5Session::connect(const DeviceInfo& device)
         {
             return Result<void>::error("provider returned no channel");
         }
-        // Open in ISO15765 so the adapter performs ISO-TP framing and flow
-        // control in hardware. Software ISO-TP over the 64→32-bit bridge paces
-        // consecutive frames too slowly and the ECU rejects the flash-erase
-        // loader block (NRC 0x72); native ISO-TP is what makes the write take.
-        // See docs/mx5-flash-protocol.md and IChannel::supportsHwIsoTp.
+
         channel_->open(500000, BusProtocol::ISO15765);
     }
     catch (const std::exception& e)
@@ -98,9 +101,7 @@ void Mx5Session::disconnect()
 
 namespace
 {
-// Outcome of a trace save: an absolute `path` on success, or an `error` message.
-// (Result<std::string> can't be used — Result's error type is std::string too,
-// so Result<std::string> is an ambiguous variant<string,string>.)
+
 struct TraceSave
 {
     std::string path;
@@ -146,9 +147,6 @@ TraceTargets trace_targets(const std::string& prefix, const std::string& trace_d
     return {to_utf8(primary), to_utf8(fallback)};
 }
 
-// Save a captured exchange to <trace_dir>/<prefix>-<stamp>.asc, falling back to
-// the system temp dir when that folder is not writable. Shared by the write path
-// and the SBL fast read — the one artifact that makes a failed exchange debuggable.
 TraceSave save_trace_asc(CapturingChannel& capture, const std::string& prefix, const std::string& trace_dir)
 {
     const TraceTargets targets = trace_targets(prefix, trace_dir);
@@ -169,9 +167,6 @@ TraceSave save_trace_asc(CapturingChannel& capture, const std::string& prefix, c
     return TraceSave{target, ""};
 }
 
-// Open a trace before touching the ECU and flush every record as it arrives.
-// A normal end-of-call save is too late when the adapter wedges and the operator
-// must Ctrl-C a destructive request.
 TraceSave start_live_trace_asc(CapturingChannel& capture, const std::string& prefix, const std::string& trace_dir)
 {
     const TraceTargets targets = trace_targets(prefix, trace_dir);
@@ -203,15 +198,8 @@ Result<std::vector<uint8_t>> Mx5Session::read_rom(ProgressFn progress)
     log(Severity::Info, "read: begin");
     const auto t0 = std::chrono::steady_clock::now();
 
-    // Capture the whole exchange. A read that fails is otherwise blind — the
-    // trace is what shows the response desync (a leftover answer arriving one
-    // request behind) vs a genuine no-response. See docs / GitHub issue #6.
     CapturingChannel capture(*channel_);
 
-    // Drain any stale/buffered responses left by a prior timed-out exchange so
-    // they don't answer our first request one-behind (issue #6). Reads a few
-    // times with a short timeout, discarding whatever is already queued; the
-    // drained frames are captured, so the trace shows what was cleared.
     int drained = 0;
     for (int i = 0; i < 16; ++i)
     {
@@ -227,6 +215,7 @@ Result<std::vector<uint8_t>> Mx5Session::read_rom(ProgressFn progress)
     }
 
     mx5::Mx5Flash flash(capture, model_->isotp);
+    flash.set_salt(key_salt_);
     auto rom = flash.read_rom(
         [&](std::size_t done, std::size_t total)
         {
@@ -241,7 +230,6 @@ Result<std::vector<uint8_t>> Mx5Session::read_rom(ProgressFn progress)
             return progress(p);
         });
 
-    // Save the trace, success or failure — a failed read must be debuggable.
     if (auto saved = save_trace_asc(capture, "read", trace_dir_); !saved.path.empty())
     {
         log(Severity::Info,
@@ -262,6 +250,28 @@ Result<std::vector<uint8_t>> Mx5Session::read_rom(ProgressFn progress)
     char rate[64];
     std::snprintf(rate, sizeof(rate), " in %.1f s (%.1f KiB/s)", secs, kbps);
     log(Severity::Info, "read complete: " + std::to_string(rom->size()) + " bytes" + rate);
+
+    // Service 23 answers with data and no address echo, so a response that arrives
+    // one message late is indistinguishable from the block that was asked for.
+    // Check the dump against the ROM's own checksum table and re-read what it
+    // condemns (firmware/nc_sbl/SBL.md section 13).
+    const auto repair = mx5::verify_and_repair_dump(
+        *rom, 0x400,
+        [&](uint32_t address, uint16_t length, std::vector<uint8_t>& out) -> bool
+        {
+            auto block = flash.read_block(address, length);
+            if (!block)
+            {
+                return false;
+            }
+            out = *block;
+            return true;
+        },
+        [this](const std::string& m) { log(Severity::Info, m); });
+    if (!repair.ok)
+    {
+        log(Severity::Warning, "the dump did not fully verify - compare it against a known image before trusting it");
+    }
     return rom;
 }
 
@@ -326,14 +336,12 @@ mx5::WriteReport Mx5Session::write_rom(const std::vector<uint8_t>& image, const 
 
     log(Severity::Warning, "WRITE: " + plan.reason);
 
-    // Capture the whole exchange. A flash is a few thousand frames, and if it
-    // fails the trace is the only way to tell where the bytes actually went.
     CapturingChannel capture(*channel_);
     const TraceSave live_trace = start_live_trace_asc(capture, "flash", trace_dir_);
     if (live_trace.path.empty())
     {
-        report.error = "refusing a destructive write because a durable CAN trace could not be opened: " +
-                       live_trace.error;
+        report.error =
+            "refusing a destructive write because a durable CAN trace could not be opened: " + live_trace.error;
         log(Severity::Error, report.error);
         return report;
     }
@@ -372,7 +380,7 @@ mx5::WriteReport Mx5Session::write_rom(const std::vector<uint8_t>& image, const 
     }
     else if (report.ecu_may_be_partial)
     {
-        // The loudest thing this library ever says, and deliberately so.
+
         log(Severity::Error, "WRITE FAILED WITH THE FLASH PARTIALLY WRITTEN: " + report.error +
                                  " — do not start the engine; reflash before doing anything else");
     }
@@ -438,8 +446,8 @@ mx5::WriteReport Mx5Session::erase_block(const std::vector<uint8_t>& image, cons
     const TraceSave live_trace = start_live_trace_asc(capture, "flash-erase", trace_dir_);
     if (live_trace.path.empty())
     {
-        report.error = "refusing a destructive erase because a durable CAN trace could not be opened: " +
-                       live_trace.error;
+        report.error =
+            "refusing a destructive erase because a durable CAN trace could not be opened: " + live_trace.error;
         log(Severity::Error, report.error);
         return report;
     }
@@ -473,7 +481,7 @@ mx5::WriteReport Mx5Session::erase_block(const std::vector<uint8_t>& image, cons
 }
 
 mx5::WriteReport Mx5Session::write_rom_via_sbl(const std::vector<uint8_t>& image, ProgressFn progress,
-                                              const std::vector<uint8_t>& sbl_override, uint32_t start)
+                                               const std::vector<uint8_t>& sbl_override, uint32_t start)
 {
     mx5::WriteReport report;
     if (!connected())
@@ -482,15 +490,11 @@ mx5::WriteReport Mx5Session::write_rom_via_sbl(const std::vector<uint8_t>& image
         return report;
     }
 
-    // An injected loader (bench validation with the stock Denso blob) takes
-    // precedence over the embedded clean-room SBL. The injected bytes are supplied
-    // by the caller at runtime and are never embedded or committed.
     const std::vector<uint8_t> sbl = sbl_override.empty() ? mx5::embedded_sbl() : sbl_override;
     if (sbl.empty())
     {
-        report.error = sbl_override.empty()
-                           ? "no write-SBL was embedded at build (assets/mx5/nc_sbl.bin missing)"
-                           : "the injected SBL is empty";
+        report.error = sbl_override.empty() ? "no write-SBL was embedded at build (assets/mx5/nc_sbl.bin missing)"
+                                            : "the injected SBL is empty";
         log(Severity::Error, report.error);
         return report;
     }
@@ -509,14 +513,12 @@ mx5::WriteReport Mx5Session::write_rom_via_sbl(const std::vector<uint8_t>& image
                                    " bytes) — NOT the embedded clean-room SBL");
     }
 
-    // Capture the whole exchange — a flash is thousands of frames and the trace is
-    // the only record of where the bytes went if it fails or needs bench triage.
     CapturingChannel capture(*channel_);
     const TraceSave live_trace = start_live_trace_asc(capture, "flash-sbl", trace_dir_);
     if (live_trace.path.empty())
     {
-        report.error = "refusing a destructive write because a durable CAN trace could not be opened: " +
-                       live_trace.error;
+        report.error =
+            "refusing a destructive write because a durable CAN trace could not be opened: " + live_trace.error;
         log(Severity::Error, report.error);
         return report;
     }
@@ -524,20 +526,21 @@ mx5::WriteReport Mx5Session::write_rom_via_sbl(const std::vector<uint8_t>& image
     log(Severity::Info, "live CAN trace: " + live_trace.path);
 
     mx5::Mx5Writer writer(capture, model_->isotp);
-    report = writer.write_via_sbl(image, sbl,
-                                  [&](const mx5::WriteProgress& wp)
-                                  {
-                                      if (!progress)
-                                      {
-                                          return true;
-                                      }
-                                      Progress p;
-                                      p.done = wp.done;
-                                      p.total = wp.total;
-                                      p.stage = mx5::stage_name(wp.stage);
-                                      return progress(p);
-                                  },
-                                  start);
+    report = writer.write_via_sbl(
+        image, sbl,
+        [&](const mx5::WriteProgress& wp)
+        {
+            if (!progress)
+            {
+                return true;
+            }
+            Progress p;
+            p.done = wp.done;
+            p.total = wp.total;
+            p.stage = mx5::stage_name(wp.stage);
+            return progress(p);
+        },
+        start);
 
     report.capture_path = live_trace.path;
     if (auto finished = capture.finish_live_asc(); finished)
@@ -596,8 +599,8 @@ mx5::PostMortem Mx5Session::post_mortem(const std::vector<uint8_t>& image)
         pm.capture_path = saved.path;
         log(Severity::Info, "CAN trace of the post-mortem saved to " + saved.path);
     }
-    log(pm.ok ? Severity::Info : Severity::Warning, "post-mortem: " + std::string(mx5::ecu_state_name(pm.state)) +
-                                                        (pm.error.empty() ? "" : " — " + pm.error));
+    log(pm.ok ? Severity::Info : Severity::Warning,
+        "post-mortem: " + std::string(mx5::ecu_state_name(pm.state)) + (pm.error.empty() ? "" : " — " + pm.error));
     return pm;
 }
 
@@ -608,10 +611,7 @@ Result<void> Mx5Session::ecu_reset()
         return Result<void>::error("not connected");
     }
     cansdk::IsoTpTransport tp(*channel_, model_->isotp);
-    // 11 01 hard reset (the post-flash finalize romdrop/nc-flash send). The ECU
-    // commonly resets before it can reply. Split send from receive so ONLY a
-    // no-response after a successful send is accepted; a send failure, NRC, or
-    // malformed response must not be relabelled as a successful reset.
+
     if (auto sent = tp.send({0x11, 0x01}); !sent)
     {
         const std::string error = "ECU reset request was not sent: " + sent.error();
@@ -636,8 +636,8 @@ Result<void> Mx5Session::ecu_reset()
     {
         char code[8];
         std::snprintf(code, sizeof(code), "0x%02X", (*reply)[2]);
-        const std::string error = std::string("ECU rejected reset with NRC ") + code + " (" +
-                                  cansdk::nrc_to_string((*reply)[2]) + ")";
+        const std::string error =
+            std::string("ECU rejected reset with NRC ") + code + " (" + cansdk::nrc_to_string((*reply)[2]) + ")";
         log(Severity::Error, error);
         return Result<void>::error(error);
     }

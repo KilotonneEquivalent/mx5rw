@@ -1,3 +1,11 @@
+/*
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ *
+ * Free for any noncommercial purpose. Commercial use requires a separate
+ * licence: contact ookami@mail.ru. See LICENSE.
+ */
+
 #include "mx5/mx5_write.h"
 
 #include <cstddef>
@@ -26,29 +34,20 @@ public:
     std::size_t transfer_count = 0;
     bool transfer_exit_sent = false;
 
-    // Post-mortem scripting: who is on the bus after a failed write.
     enum class Who
     {
-        None,       // ordinary write scripting
-        Parked,     // our loader halted: answers 22, nothing else
-        Streaming,  // our loader alive in its data loop: 7F xx 11 to everything
-        Bootloader,  // boot ROM: 7E to 3E, 7F 22 11 until the loader is re-uploaded, refuses 23
-        Application, // as Bootloader, but serves 23 (a healthy PCM)
-        Silent,      // nothing answers
+        None,
+        Parked,
+        Streaming,
+        Bootloader,
+        Application,
+        Silent,
     };
     Who who = Who::None;
     uint32_t bb_words[canmatik::mx5::kBbWords] = {};
-    uint32_t uploaded_mode = 0xFFFFFFFF; // the NCSB mode word seen in the first 36 block
+    uint32_t uploaded_mode = 0xFFFFFFFF;
     std::size_t bb_reads = 0;
 
-    // Sequenced-loader scripting (36 <bsc> <sum32> <data> / 76 <bsc>): after the
-    // six boot-block frames the "loader" checks the counter and the checksum the
-    // host sends and echoes the counter. `stale_bsc` names a block the loader
-    // "sees as a replay" — it echoes bsc-1 (programming nothing) `stale_times`
-    // times before accepting it. `swap_bsc` names a block whose payload "arrives
-    // stale" — the loader sees the previous block's bytes under a fresh counter
-    // and answers `7F 36 74 <sum of what it saw>` `swap_times` times (the
-    // 2026-09-02 bench failure).
     bool sequenced = false;
     uint8_t stale_bsc = 0;
     std::size_t stale_times = 0;
@@ -56,9 +55,9 @@ public:
     uint8_t swap_bsc = 0;
     std::size_t swap_times = 0;
     std::size_t swap_answers = 0;
-    std::size_t program_blocks = 0; // 36s answered with a matching echo
-    bool bsc_in_order = true;       // every program 36 carried the counter the loader expected
-    bool sums_ok = true;            // every program 36 carried the sum of its own data
+    std::size_t program_blocks = 0;
+    bool bsc_in_order = true;
+    bool sums_ok = true;
     uint8_t expect_bsc_ = 1;
     uint32_t last_sum_ = 0;
 
@@ -100,8 +99,7 @@ public:
         return true;
     }
 
-    [[nodiscard]] cansdk::Result<void> sendHwIsoTp(uint32_t, uint32_t,
-                                                    const std::vector<uint8_t>& pdu) override
+    [[nodiscard]] cansdk::Result<void> sendHwIsoTp(uint32_t, uint32_t, const std::vector<uint8_t>& pdu) override
     {
         request_ = pdu;
         ++request_count;
@@ -110,8 +108,8 @@ public:
             ++transfer_count;
             if (transfer_count == 1 && pdu.size() >= 13)
             {
-                uploaded_mode = (uint32_t(pdu[9]) << 24) | (uint32_t(pdu[10]) << 16) | (uint32_t(pdu[11]) << 8) |
-                                pdu[12];
+                uploaded_mode =
+                    (uint32_t(pdu[9]) << 24) | (uint32_t(pdu[10]) << 16) | (uint32_t(pdu[11]) << 8) | pdu[12];
             }
         }
         if (!pdu.empty() && pdu[0] == 0x37)
@@ -128,7 +126,6 @@ public:
             return cansdk::Result<std::vector<uint8_t>>::error("test received without a request");
         }
 
-        // Post-mortem personas answer before the ordinary write script.
         if (who == Who::Silent)
         {
             return cansdk::Result<std::vector<uint8_t>>::error("ISO-TP read timeout");
@@ -143,7 +140,7 @@ public:
             {
                 ++bb_reads;
                 const uint32_t w = bb_words[request_[1]];
-                return std::vector<uint8_t>{0x62, request_[1], uint8_t(w >> 24), uint8_t(w >> 16), uint8_t(w >> 8),
+                return std::vector<uint8_t>{0x62,      request_[1], uint8_t(w >> 24), uint8_t(w >> 16), uint8_t(w >> 8),
                                             uint8_t(w)};
             }
             if (request_[0] == 0x37)
@@ -156,7 +153,7 @@ public:
         {
             return std::vector<uint8_t>{0x7F, 0x22, 0x11};
         }
-        if (request_[0] == 0x23) // only the application firmware serves ReadMemoryByAddress
+        if (request_[0] == 0x23)
         {
             if (who == Who::Application)
             {
@@ -188,13 +185,12 @@ public:
             }
             if ((who == Who::Bootloader || who == Who::Application) && transfer_count == 6)
             {
-                // The last block's 76 comes from the re-uploaded loader (mode 3),
-                // which serves the record from now on.
+
                 who = Who::Parked;
             }
             if (sequenced && transfer_count > 6)
             {
-                // Our loader's data stream: 36 <bsc> <sum32> <data>, 0x400 data bytes per block.
+
                 if (request_.size() != 6 + 0x400)
                 {
                     return cansdk::Result<std::vector<uint8_t>>::error("sequenced 36 must be 6 + 0x400 bytes");
@@ -210,9 +206,14 @@ public:
                 }
                 if (bsc == swap_bsc && swap_answers < swap_times)
                 {
-                    ++swap_answers; // the previous block's bytes arrived: their sum, not this one's
-                    return std::vector<uint8_t>{0x7F, 0x36, 0x74, uint8_t(last_sum_ >> 24), uint8_t(last_sum_ >> 16),
-                                                uint8_t(last_sum_ >> 8), uint8_t(last_sum_)};
+                    ++swap_answers;
+                    return std::vector<uint8_t>{0x7F,
+                                                0x36,
+                                                0x74,
+                                                uint8_t(last_sum_ >> 24),
+                                                uint8_t(last_sum_ >> 16),
+                                                uint8_t(last_sum_ >> 8),
+                                                uint8_t(last_sum_)};
                 }
                 if (bsc != expect_bsc_)
                 {
@@ -252,19 +253,15 @@ void expect(bool condition, const std::string& message)
 
 std::vector<uint8_t> external_test_sbl()
 {
-    // A minimal caller-supplied blob for transport-state tests. The scripted
-    // channel never executes it; NCSB merely lets the host patch erase mode.
+
     return {
-        0x4E, 0x43, 0x53, 0x42, // 'NCSB'
-        0x00, 0x00, 0x20, 0x00, // start
-        0x00, 0x00, 0x00, 0x00, // mode
+        0x4E, 0x43, 0x53, 0x42, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00,
     };
 }
 
 std::vector<uint8_t> sequenced_test_sbl()
 {
-    // As external_test_sbl(), plus the 'SEQ2' word our current loader carries:
-    // the host must then drive TransferData as 36 <bsc> <sum32> <data>.
+
     std::vector<uint8_t> sbl = external_test_sbl();
     sbl.insert(sbl.end(), {0x53, 0x45, 0x51, 0x32});
     return sbl;
@@ -274,8 +271,7 @@ canmatik::mx5::WriteReport run_erase(ScriptedChannel& channel, canmatik::mx5::Mx
 {
     std::vector<uint8_t> image(canmatik::mx5::kNcRomSize, 0xFF);
     canmatik::mx5::Mx5Writer writer(channel);
-    return writer.erase_block(image, external_test_sbl(), canmatik::mx5::sbl_erase_bases().back(),
-                              std::move(progress));
+    return writer.erase_block(image, external_test_sbl(), canmatik::mx5::sbl_erase_bases().back(), std::move(progress));
 }
 
 void write_be32(std::vector<uint8_t>& bytes, std::size_t at, uint32_t value)
@@ -291,7 +287,7 @@ std::vector<uint8_t> valid_test_image()
     std::vector<uint8_t> image(canmatik::mx5::kNcRomSize, 0xFF);
     const std::size_t table = canmatik::mx5::kNcChecksumTableBegin;
     write_be32(image, table + 0, 0x2000);
-    write_be32(image, table + 4, 0x2003); // inclusive, one four-byte word
+    write_be32(image, table + 4, 0x2003);
     write_be32(image, table + 8, canmatik::mx5::checksum_range(image, 0x2000, 0x2004));
     return image;
 }
@@ -323,11 +319,10 @@ void test_erase_failure_staging()
 {
     {
         ScriptedChannel channel;
-        channel.fail_transfer = 5; // loader is still only being copied into RAM
+        channel.fail_transfer = 5;
         const auto report = run_erase(channel);
         expect(!report.ok, "a failed loader-head transfer must fail the erase workflow");
-        expect(report.reached == canmatik::mx5::WriteStage::BootBlock,
-               "loader-head failure must remain in BootBlock");
+        expect(report.reached == canmatik::mx5::WriteStage::BootBlock, "loader-head failure must remain in BootBlock");
         expect(!report.ecu_may_be_partial, "loader-head failure must be reported non-destructive");
         expect(channel.transfer_count == 5, "loader-head failure must occur on transfer five");
         expect(!channel.transfer_exit_sent, "failure must not send RequestTransferExit");
@@ -335,11 +330,10 @@ void test_erase_failure_staging()
 
     {
         ScriptedChannel channel;
-        channel.fail_transfer = 6; // final frame starts the loader and erase
+        channel.fail_transfer = 6;
         const auto report = run_erase(channel);
         expect(!report.ok, "a failed final loader transfer must fail the erase workflow");
-        expect(report.reached == canmatik::mx5::WriteStage::Erase,
-               "final-loader failure must be classified as Erase");
+        expect(report.reached == canmatik::mx5::WriteStage::Erase, "final-loader failure must be classified as Erase");
         expect(report.ecu_may_be_partial, "final-loader failure must raise the destructive warning");
         expect(channel.transfer_count == 6, "destructive boundary must be transfer six");
         expect(!channel.transfer_exit_sent, "failure must not send RequestTransferExit");
@@ -359,14 +353,16 @@ void test_erase_failure_staging()
         ScriptedChannel channel;
         std::size_t transfers_at_warning = 0;
         bool saw_pre_erase_warning = false;
-        const auto report = run_erase(channel, [&](const canmatik::mx5::WriteProgress& p) {
-            if (!saw_pre_erase_warning && p.stage == canmatik::mx5::WriteStage::Erase)
-            {
-                saw_pre_erase_warning = true;
-                transfers_at_warning = channel.transfer_count;
-            }
-            return true;
-        });
+        const auto report = run_erase(channel,
+                                      [&](const canmatik::mx5::WriteProgress& p)
+                                      {
+                                          if (!saw_pre_erase_warning && p.stage == canmatik::mx5::WriteStage::Erase)
+                                          {
+                                              saw_pre_erase_warning = true;
+                                              transfers_at_warning = channel.transfer_count;
+                                          }
+                                          return true;
+                                      });
         expect(report.ok, "erase with a progress callback must complete");
         expect(saw_pre_erase_warning, "erase must announce its destructive stage");
         expect(transfers_at_warning == 5, "erase warning must be emitted before the destructive sixth transfer");
@@ -374,9 +370,8 @@ void test_erase_failure_staging()
 
     {
         ScriptedChannel channel;
-        const auto report = run_erase(channel, [](const canmatik::mx5::WriteProgress& p) {
-            return p.stage != canmatik::mx5::WriteStage::Erase;
-        });
+        const auto report = run_erase(channel, [](const canmatik::mx5::WriteProgress& p)
+                                      { return p.stage != canmatik::mx5::WriteStage::Erase; });
         expect(!report.ok && report.reached == canmatik::mx5::WriteStage::BootBlock,
                "cancelling at the pre-erase warning must remain non-destructive");
         expect(!report.ecu_may_be_partial, "pre-erase cancellation must report the ECU unchanged");
@@ -389,8 +384,7 @@ void test_image_size_guard()
     ScriptedChannel channel;
     canmatik::mx5::Mx5Writer writer(channel);
     const std::vector<uint8_t> short_image(16, 0xFF);
-    const auto report = writer.erase_block(short_image, external_test_sbl(),
-                                           canmatik::mx5::sbl_erase_bases().back());
+    const auto report = writer.erase_block(short_image, external_test_sbl(), canmatik::mx5::sbl_erase_bases().back());
     expect(!report.ok && report.reached == canmatik::mx5::WriteStage::Idle,
            "short marker source image must be rejected before transport");
     expect(channel.request_count == 0, "short image rejection must not touch the ECU");
@@ -404,8 +398,7 @@ void test_block_size_guard()
         std::vector<uint8_t> image(canmatik::mx5::kNcRomSize, 0xFF);
         canmatik::mx5::Mx5Writer writer(channel);
         writer.set_block_size(invalid);
-        const auto report = writer.erase_block(image, external_test_sbl(),
-                                               canmatik::mx5::sbl_erase_bases().back());
+        const auto report = writer.erase_block(image, external_test_sbl(), canmatik::mx5::sbl_erase_bases().back());
         expect(!report.ok && report.reached == canmatik::mx5::WriteStage::Idle,
                "non-0x400 transfer block size must be rejected before staging");
         expect(channel.request_count == 0, "invalid block size must not touch the ECU");
@@ -448,19 +441,16 @@ void test_live_trace_is_write_through()
 {
     ScriptedChannel channel;
     canmatik::mx5studio::CapturingChannel capture(channel);
-    const std::filesystem::path path =
-        std::filesystem::temp_directory_path() / "mx5rw-live-trace-regression.asc";
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "mx5rw-live-trace-regression.asc";
     const std::string path_utf8 = path.string();
     std::error_code ec;
-    std::filesystem::remove(path, ec); // stale artifact from an interrupted prior test
+    std::filesystem::remove(path, ec);
 
     expect(static_cast<bool>(capture.start_live_asc(path_utf8)), "live trace must open");
     const auto sent = capture.sendHwIsoTp(0x7E0, 0x7E8, {0x36, 0xAA});
     const auto received = capture.recvHwIsoTp(10);
     expect(static_cast<bool>(sent) && static_cast<bool>(received), "captured diagnostic exchange must complete");
 
-    // Read while the live writer is still open. This proves record() flushed the
-    // evidence without relying on normal operation return/teardown.
     std::ifstream f(path);
     std::ostringstream contents;
     contents << f.rdbuf();
@@ -495,11 +485,11 @@ void fill_record(ScriptedChannel& channel, uint32_t source)
 {
     using namespace canmatik::mx5;
     channel.bb_words[kBbMagic] = kBbMagicValue;
-    channel.bb_words[kBbPhase] = 0x12; // ERASE_CALL
+    channel.bb_words[kBbPhase] = 0x12;
     channel.bb_words[kBbAddr] = 0x004000;
     channel.bb_words[kBbFubra] = 7;
     channel.bb_words[kBbVector] = kBbNoVector;
-    channel.bb_words[kBbSnapshot] = 0x80A08000u; // RSTCSR WOVF, TCSR OVF|WT (0xA0), FCCS FWE, FTDAR 0
+    channel.bb_words[kBbSnapshot] = 0x80A08000u;
     channel.bb_words[kBbSource] = source;
 }
 
@@ -544,22 +534,22 @@ void test_post_mortem_after_watchdog_reset()
 
 void test_post_mortem_healthy_pcm()
 {
-    // The bench check: a healthy PCM answers like the boot ROM but also serves 23,
-    // so it is reported as the application, not as "the loader is gone".
+
     ScriptedChannel channel;
     channel.who = ScriptedChannel::Who::Application;
     fill_record(channel, canmatik::mx5::kBbSourceMirror);
-    // What the bench showed at loader entry from the running firmware: RSTCSR 0x1F (WOVF clear),
-    // TCSR 0x3C (interval timer running, CKS 4).
+
     channel.bb_words[canmatik::mx5::kBbSnapshot] = 0x1F3C8000u;
     std::vector<uint8_t> image(canmatik::mx5::kNcRomSize, 0xFF);
     canmatik::mx5::Mx5Writer writer(channel);
     const auto pm = writer.post_mortem(image, external_test_sbl());
-    expect(pm.ok && pm.state == canmatik::mx5::EcuState::Application, "a 63 to ReadMemoryByAddress means the application");
+    expect(pm.ok && pm.state == canmatik::mx5::EcuState::Application,
+           "a 63 to ReadMemoryByAddress means the application");
     expect(channel.uploaded_mode == canmatik::mx5::kSblModePostMortem && channel.transfer_exit_sent,
            "the application path is the boot-ROM path otherwise");
     const std::string text = canmatik::mx5::describe_post_mortem(pm, 4868);
-    expect(text.find("not evidence here") != std::string::npos, "WOVF must not be read as evidence after the firmware ran");
+    expect(text.find("not evidence here") != std::string::npos,
+           "WOVF must not be read as evidence after the firmware ran");
     expect(text.find("mirror") != std::string::npos, "a mirror-sourced record must say so");
 }
 
@@ -589,7 +579,7 @@ void test_post_mortem_silent_and_streaming()
 void test_loader_error_decoders()
 {
     using namespace canmatik::mx5;
-    // NRC 0x67: vector 9 (CPU address error) at RAM PC 0xFFFF8123 (top byte dropped on the wire).
+
     const std::string exc = "transferData 36 at +0x0: NRC 0x67 (unknown) on service 0x36 [data: 09 FF 81 23]";
     const std::string d = describe_sbl_exception(exc, 4868);
     expect(d.find("vector 9") != std::string::npos, "the exception vector must be decoded");
@@ -607,7 +597,6 @@ void test_loader_error_decoders()
     expect(describe_sbl_exception(flash).find("flash 0x0456A") != std::string::npos,
            "a flash PC must be reported as a flash address");
 
-    // NRC 0x68: the programmed unit did not read back; the word is the first bad address.
     const std::string verify = "transferData 36 at +0x88800: NRC 0x68 (unknown) on service 0x36 [data: 00 08 A8 05]";
     const std::string v = describe_sbl_verify_failure(verify);
     expect(v.find("0x08A805") != std::string::npos, "the read-back mismatch address must be decoded");
@@ -621,7 +610,8 @@ void test_loader_error_decoders()
 void test_sequenced_stream()
 {
     using namespace canmatik::mx5;
-    expect(sbl_speaks_seq(sequenced_test_sbl()), "a blob carrying 'SEQ2' after the NCSB params speaks the sequenced stream");
+    expect(sbl_speaks_seq(sequenced_test_sbl()),
+           "a blob carrying 'SEQ2' after the NCSB params speaks the sequenced stream");
     {
         std::vector<uint8_t> seq1 = external_test_sbl();
         seq1.insert(seq1.end(), {0x53, 0x45, 0x51, 0x31});
@@ -638,7 +628,7 @@ void test_sequenced_stream()
     const std::size_t blocks = (kNcRomSize - kMinFlashStart) / 0x400;
 
     {
-        // Clean bus: every block is echoed, the counter runs 1.. with 0xFF -> 0x00 wrap.
+
         ScriptedChannel channel;
         channel.sequenced = true;
         Mx5Writer writer(channel);
@@ -652,8 +642,7 @@ void test_sequenced_stream()
     }
 
     {
-        // One replay: the loader echoes the previous counter once for block 0x2A.
-        // The host must re-send that block (only that one), note it, and finish.
+
         ScriptedChannel channel;
         channel.sequenced = true;
         channel.stale_bsc = 0x2A;
@@ -671,9 +660,7 @@ void test_sequenced_stream()
     }
 
     {
-        // The bench failure: block 0x40's data arrives as the previous block's
-        // bytes under a fresh counter. The loader rejects the sum; the host must
-        // recognise the previous block's sum, re-send, and finish.
+
         ScriptedChannel channel;
         channel.sequenced = true;
         channel.swap_bsc = 0x40;
@@ -690,24 +677,25 @@ void test_sequenced_stream()
     }
 
     {
-        // A replay that never clears: bounded re-sends, then a destructive failure.
+
         ScriptedChannel channel;
         channel.sequenced = true;
         channel.stale_bsc = 0x03;
         channel.stale_times = 99;
         Mx5Writer writer(channel);
         const auto report = writer.write_via_sbl(image, sequenced_test_sbl());
-        expect(!report.ok && report.reached == WriteStage::Program, "a persistent replay must fail the write in Program");
+        expect(!report.ok && report.reached == WriteStage::Program,
+               "a persistent replay must fail the write in Program");
         expect(report.ecu_may_be_partial, "a write abandoned mid-stream leaves the flash partial");
-        expect(report.error.find("keeps receiving a stale block") != std::string::npos, "the failure must name the cause");
+        expect(report.error.find("keeps receiving a stale block") != std::string::npos,
+               "the failure must name the cause");
         expect(channel.stale_answers == 4, "re-sends must be bounded (4 sends of the block)");
         expect(report.resent_blocks == 3 && report.notes.size() == 4, "three re-sends, then giving up, all noted");
         expect(!channel.transfer_exit_sent, "an abandoned write must not send 37");
     }
 
     {
-        // The raw stream must be untouched: an NCSB blob without SEQ2 never carries
-        // a counter, and a bare 76 is accepted (the boot ROM / stock loader path).
+
         ScriptedChannel channel;
         Mx5Writer writer(channel);
         const auto report = writer.write_via_sbl(image, external_test_sbl());
