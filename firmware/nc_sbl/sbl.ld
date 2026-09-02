@@ -6,9 +6,13 @@
  *   - .text.start (the _start stub) is emitted FIRST so entry == offset 0,
  *   - the raw binary is the whole image (objcopy -O binary of the load region).
  *
- * SH7058 on-chip RAM is 0xFFFF0000-0xFFFFBFFF. We keep the SBL in
- * 0xFFFF8000-0xFFFF9FFF and leave 0xFFFFA000-0xFFFFBFFF for receive/work
- * buffers and the downcalled flash routines' area, matching the captured layout.
+ * SH7058 on-chip RAM is 0xFFFF0000-0xFFFFBFFF. The uploaded image (<= 0x1540
+ * bytes, then the marker and padding to 0x1800) lands at 0xFFFF8000; .bss —
+ * the 1 KiB RAM vector table, the receive buffer — follows it, and the stack
+ * grows down from 0xFFFFBF00. Below 0xFFFF8000 lie the F-ZTAT download slots
+ * (0xFFFF0000..0xFFFF0FFF) and the black-box copies (blackbox.c); above
+ * 0xFFFFBFA0 the boot ROM keeps its own download state (spec 018) — both left
+ * alone.
  */
 OUTPUT_FORMAT("elf32-sh")	/* big-endian SH ELF (-mb) */
 OUTPUT_ARCH(sh)
@@ -16,7 +20,7 @@ ENTRY(_start)
 
 MEMORY
 {
-	sbl (rwx) : ORIGIN = 0xFFFF8000, LENGTH = 0x2000	/* 8 KiB */
+	sbl (rwx) : ORIGIN = 0xFFFF8000, LENGTH = 0x3000	/* 12 KiB: image + .bss */
 }
 
 SECTIONS
@@ -52,4 +56,4 @@ SECTIONS
 	}
 }
 
-__stack_top = 0xFFFFA000;	/* below the 0xFFFFA000-BFFF work buffers */
+__stack_top = 0xFFFFBF00;	/* ~4 KiB above .bss; below the boot ROM's 0xFFFFBFA0+ state */

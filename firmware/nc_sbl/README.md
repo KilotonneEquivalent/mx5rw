@@ -31,6 +31,29 @@ does the handshake, erases and ISO-TP streams firmware blocks.
 
 ### Write
 
+The loader is uploaded by the boot ROM as the 0x1800-byte boot block (`34`,
+six raw `36` frames); the erase starts on the final frame. It carries a
+parameter block `{'NCSB', start, mode, 'SEQ2'}` the host patches before upload
+(`start` = first erase base to flash, `mode` 0 = write, 1 = probe, 2 = erase
+one block, 3 = post-mortem). Then the data stream, ISO-TP on 0x7E0/0x7E8:
+
+| host → loader | loader → host | meaning |
+|---|---|---|
+| `36 <bsc> <sum32> <1024 bytes>` | `76 <bsc>` | programmed (8 × 128-byte units, each read back) — bsc starts at 1, wraps `FF → 00`; `sum32` = 32-bit sum of the block's big-endian words |
+| `36 <bsc> …` with `bsc == last` | `76 <last>` | a replay of the last block: acknowledged, **not** programmed again |
+| `36 <bsc> …` with any other bsc | `7F 36 73 <expected as a word>` | stream out of step: nothing programmed, loader keeps listening; the host aborts |
+| `36 <bsc> <sum32> …` with `sum32` ≠ sum of the data | `7F 36 74 <sum the loader computed>` | stale payload under a fresh counter: nothing programmed, loader keeps listening; the host re-sends (bounded, 4 sends) |
+| `36 …` (flash failed) | `7F 36 <nrc> <word>` | `<word>` = FPFR / init status; `67` = CPU exception (vector + PC); `68` = read-back mismatch (`<word>` = flash address); loader parks |
+| `37` | `77` | pointer reached end of flash: reset into the new firmware |
+| `37` early | `7F 37 79` | stream did not cover the region; loader parks |
+| `22 <idx>` | `62 <idx> <word>` | black-box record word (parked loader, or mode 3) — see docs/postmortem.md |
+
+`'SEQ2'` is how the host knows to send the counter and the checksum; a blob
+without it (the stock Denso loader, the boot ROM) gets the raw `36 <data>`
+stream, where a block is never re-sent. (`'SEQ1'`, the counter alone, was
+never shipped: on the bench the counter arrived fresh over the previous
+block's data, which only a checksum can catch.)
+
 ## Build
 
 see BUILDING.md for information

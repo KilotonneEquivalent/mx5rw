@@ -1,3 +1,6 @@
 [submodule "third_party/cansdk"]
 	path = third_party/cansdk
 	url = git@github.com:petrolhead-electronics/can-sdk.git
+[submodule "third_party/tinylog"]
+	path = third_party/tinylog
+	url = https://github.com/Pugnator/TinyLog.git

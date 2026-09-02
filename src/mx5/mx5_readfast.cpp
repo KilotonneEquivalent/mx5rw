@@ -14,16 +14,12 @@
 namespace canmatik::mx5
 {
 
-namespace embedded
-{
-// Defined by tools/embed_binary.py from assets/mx5/nc_sbl.bin at build time.
-extern const unsigned char mx5_sbl[];
-extern const unsigned long mx5_sbl_size;
-} // namespace embedded
-
 std::vector<uint8_t> embedded_read_sbl()
 {
-    return std::vector<uint8_t>(embedded::mx5_sbl, embedded::mx5_sbl + embedded::mx5_sbl_size);
+    /* assets/nc_sbl.bin is the write/erase loader.  Treating it as the former
+     * read loader would start erasing as soon as its final upload frame lands.
+     * Until a distinct read-only blob is built and validated, fail closed. */
+    return {};
 }
 
 Mx5FastReader::Mx5FastReader(IChannel& channel, std::vector<uint8_t> sbl, cansdk::IsoTpConfig cfg)
@@ -37,7 +33,7 @@ Result<std::vector<uint8_t>> Mx5FastReader::read_rom(Progress progress)
 
     if (sbl_.empty())
     {
-        return RV::error("no read-SBL embedded (assets/mx5/nc_sbl.bin was missing at build) — use the slow read");
+        return RV::error("no validated read-only SBL supplied — use the slow read");
     }
     if (block_size_ == 0 || block_size_ > 0x0FFE)
     {

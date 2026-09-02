@@ -12,8 +12,8 @@ _start:
 	 * loader inherits the boot-ROM SP; we set our own for determinism. */
 	mov.l	.Lstack, r15
 
-	/* Mask all interrupts (SR.I3-0 = 1111). We run fully polled and set no VBR,
-	 * so we must take no interrupts through the boot ROM's vector table. */
+	/* Mask all interrupts (SR.I3-0 = 1111). We run fully polled; sbl_main then
+	 * points VBR at a RAM table (vectors.S) so nothing vectors through flash. */
 	stc	sr, r0
 	mov.l	.Limask, r1
 	or	r1, r0

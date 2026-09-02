@@ -39,6 +39,10 @@ if(NOT DEFINED PROJECT_IS_TOP_LEVEL)
     set(PROJECT_IS_TOP_LEVEL ${MX5RW_TOP_LEVEL})
 endif()
 
+if(PROJECT_IS_TOP_LEVEL)
+    include(CTest)
+endif()
+
 # --- Dependencies the host may already provide -----------------------------
 # cansdk: the only hard dependency of the library.
 if(NOT TARGET cansdk)
@@ -57,7 +61,7 @@ add_custom_command(
     COMMAND ${Python3_EXECUTABLE} "${MX5RW_ROOT}/tools/embed_binary.py"
             "${MX5_SBL_GEN}" mx5_sbl "${MX5_SBL_BIN}"
     DEPENDS "${MX5RW_ROOT}/tools/embed_binary.py" "${MX5_SBL_BIN}"
-    COMMENT "Embedding the NC read/write-SBL blob"
+    COMMENT "Embedding the NC write-SBL blob"
     VERBATIM
 )
 
@@ -68,6 +72,7 @@ add_library(mx5rw STATIC
     src/mx5/mx5_flash.cpp
     src/mx5/mx5_plan.cpp
     src/mx5/mx5_write.cpp
+    src/mx5/mx5_postmortem.cpp
     src/mx5/mx5_storage.cpp
     src/mx5/mx5_model.cpp
     src/mx5/mx5_readfast.cpp
@@ -89,6 +94,7 @@ if(COMMAND canmatik_assert_portable)
         src/mx5/mx5_flash.h src/mx5/mx5_flash.cpp
         src/mx5/mx5_plan.h src/mx5/mx5_plan.cpp
         src/mx5/mx5_write.h src/mx5/mx5_write.cpp
+        src/mx5/mx5_postmortem.h src/mx5/mx5_postmortem.cpp
         src/mx5/mx5_storage.h src/mx5/mx5_storage.cpp
         src/mx5/mx5_model.h src/mx5/mx5_model.cpp
         src/mx5/mx5_readfast.h src/mx5/mx5_readfast.cpp
@@ -133,10 +139,36 @@ elseif(NOT MX5RW_PLATFORM_TARGET AND WIN32)
 endif()
 
 if(MX5RW_PLATFORM_TARGET AND TARGET ${MX5RW_PLATFORM_TARGET})
+    # --- TinyLog: the CLI's session log (mx5rw-<stamp>.log) ------------------
+    # CLI only — the mx5rw library stays tinylog-free (portable). Under CANmatik
+    # the `tinylog` target already exists; standalone, build it the same way
+    # CANmatik does: log.cc as a static library over the submodule's own zstd,
+    # bypassing TinyLog's CMakeLists (it sets global -Ofast/CXX_FLAGS).
+    if(NOT TARGET tinylog)
+        set(MX5RW_TINYLOG "${MX5RW_ROOT}/third_party/tinylog")
+        if(NOT EXISTS "${MX5RW_TINYLOG}/log.cc")
+            message(FATAL_ERROR "third_party/tinylog is empty — run: git submodule update --init --recursive")
+        endif()
+        if(NOT TARGET libzstd_static)
+            set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+            set(ZSTD_BUILD_TESTS    OFF CACHE BOOL "" FORCE)
+            set(ZSTD_BUILD_SHARED   OFF CACHE BOOL "" FORCE)
+            set(ZSTD_BUILD_STATIC   ON  CACHE BOOL "" FORCE)
+            add_subdirectory("${MX5RW_TINYLOG}/vendor/zstd/build/cmake" zstd)
+        endif()
+        add_library(tinylog STATIC "${MX5RW_TINYLOG}/log.cc")
+        target_include_directories(tinylog PUBLIC "${MX5RW_TINYLOG}")
+        target_include_directories(tinylog PRIVATE "${MX5RW_TINYLOG}/vendor/zstd/lib")
+        target_link_libraries(tinylog PRIVATE libzstd_static)
+        target_compile_features(tinylog PUBLIC cxx_std_20)
+        target_compile_options(tinylog PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>)
+    endif()
+
     # Target name mx5rw_cli to avoid colliding with the mx5rw library; the binary
     # is mx5rw(.exe) via OUTPUT_NAME.
     add_executable(mx5rw_cli
         src/mx5rw/main.cpp
+        src/mx5rw/cli_log.cpp     # say(): console + TinyLog session log
         src/mx5rw/keycmd.cpp
         src/mx5rw/write_cli.cpp   # cmd_write
         src/mx5rw/read_cli.cpp  # cmd_read
@@ -149,8 +181,31 @@ if(MX5RW_PLATFORM_TARGET AND TARGET ${MX5RW_PLATFORM_TARGET})
         $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wno-unknown-pragmas>)
     # The platform target PUBLIC-exports the host include root, so the CLI's
     # platform/win32/*.h includes resolve through the link.
-    target_link_libraries(mx5rw_cli PRIVATE mx5rw ${MX5RW_PLATFORM_TARGET})
+    target_link_libraries(mx5rw_cli PRIVATE mx5rw ${MX5RW_PLATFORM_TARGET} tinylog)
 else()
     message(STATUS "mx5rw: no J2534 platform target (set MX5RW_PLATFORM_TARGET) — "
                    "building the library only, not the CLI")
+endif()
+
+# --- Regression tests ------------------------------------------------------
+if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
+    add_executable(mx5rw_erase_regression_test
+        tests/test_mx5_erase.cpp
+        firmware/nc_sbl/flash_map.c
+    )
+    # The production cross-build compiles flash_map.c as C. This host-only test
+    # keeps the standalone project C++-only while exercising the identical file.
+    set_source_files_properties(firmware/nc_sbl/flash_map.c PROPERTIES LANGUAGE CXX)
+    target_include_directories(mx5rw_erase_regression_test PRIVATE
+        "${MX5RW_ROOT}/firmware/nc_sbl")
+    target_link_libraries(mx5rw_erase_regression_test PRIVATE mx5rw)
+    target_compile_features(mx5rw_erase_regression_test PRIVATE cxx_std_20)
+    add_test(NAME mx5rw_erase_regression COMMAND mx5rw_erase_regression_test)
+
+    if(TARGET mx5rw_cli)
+        add_test(NAME mx5rw_cli_embedded_sbl_only
+            COMMAND ${CMAKE_COMMAND}
+                -DCLI=$<TARGET_FILE:mx5rw_cli>
+                -P "${MX5RW_ROOT}/tests/check_cli_no_sbl.cmake")
+    endif()
 endif()

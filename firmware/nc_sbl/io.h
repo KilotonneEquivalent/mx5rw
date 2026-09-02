@@ -56,7 +56,7 @@ static inline void w32(uintptr_t a, uint32_t v)
 /* ---- HCAN2 (inherited config) — evidence addrs in comments ---- */
 #define HCAN_RXPR IO(0xFFFFD042u)      /* Rx pending;  bit MB14_BIT set = frame in MB14   (0xFFFF82DE) */
 #define HCAN_UMSR IO(0xFFFFD05Au)      /* unread/overrun; bit MB14_BIT = overrun on MB14   (0xFFFF82E8) */
-#define HCAN_TXPR IO(0xFFFFD022u)      /* Tx pending;  bit MB15_BIT set = MB15 still busy   (0xFFFF8330) */
+#define HCAN_TXPR IO(0xFFFFD022u)      /* Tx request; hardware clears it during arbitration (0xFFFF8330) */
 #define HCAN_TXACK IO(0xFFFFD032u)     /* Tx ack (w1c); write MB15_BIT before loading data  (0xFFFF833A) */
 #define HCAN_MB14_DLC IO(0xFFFFD2C5u)  /* mailbox14 base(0xFFFFD2C0)+5; DLC = low nibble    (0xFFFF9408) */
 #define HCAN_MB14_DATA IO(0xFFFFD2C8u) /* mailbox14 data[0..7]                              (0xFFFF8304) */
@@ -65,9 +65,45 @@ static inline void w32(uintptr_t a, uint32_t v)
 #define MB14_BIT 0x4000u /* mailbox 14 = RX (request ID, inherited) */
 #define MB15_BIT 0x8000u /* mailbox 15 = TX (response ID + DLC 8, inherited) */
 
-/* ---- Watchdog: WTCSR at 0xFFFFEC10, serviced with the A5 write key (0xFFFF8394). ---- */
-#define WDT_WTCSR IO(0xFFFFEC10u)
-#define WDT_SERVICE 0xA53Cu
+/* ---- Watchdog timer (SH7058 hardware manual, section 13.2.4). ----
+ * TCSR is read as a byte at EC10, but TCSR and TCNT are both written as words
+ * to EC10: upper-byte key A5 selects TCSR, key 5A selects TCNT.  RSTCSR is read
+ * at EC13 and written as a keyed word at EC12. */
+#define WDT_TCSR_READ IO(0xFFFFEC10u)
+#define WDT_TCSR_TCNT_WRITE IO(0xFFFFEC10u)
+#define WDT_RSTCSR_WRITE IO(0xFFFFEC12u)
+#define WDT_RSTCSR_READ IO(0xFFFFEC13u)
+
+#define WDT_TCSR_KEY 0xA500u
+#define WDT_TCNT_KEY 0x5A00u
+#define WDT_RSTCSR_FLAG_KEY 0xA500u
+#define WDT_RSTCSR_CONFIG_KEY 0x5A00u
+
+#define WDT_TCSR_OVF 0x80u      /* overflow flag (interval mode); read 1, write 0 to clear */
+#define WDT_TCSR_WATCHDOG 0x40u /* WT/IT: 1 = watchdog (reset) mode, 0 = interval timer */
+#define WDT_TCSR_ENABLE 0x20u
+#define WDT_TCSR_RESERVED_ONES 0x18u
+#define WDT_TCSR_CKS_MASK 0x07u
+#define WDT_TCSR_SLOWEST 0x07u /* phi/8192: 52.4 ms overflow at phi = 40 MHz */
+#define WDT_TCSR_CKS_512 0x04u /* phi/512: 3.28 ms overflow at phi = 40 MHz — the boot ROM's setting */
+
+/* ---- External watchdog heartbeat (bench + live ROM, 2026-09-02). ----
+ * The boot ROM's WDT service (ROM 0x04C4 / 0x11F4) and the Denso loader's
+ * (0xFFFF8388) do the same thing on every TCSR overflow: write A5 3C (clear
+ * OVF, interval timer, CKS 4) and XOR bit 15 of the 16-bit port register at
+ * F738. That pin feeds an external supervisor: a loader that stops toggling
+ * it is reset from outside about 1.5 s later, with no WOVF, no exception and
+ * no trace in the black box — exactly how the first two destructive writes
+ * died (docs/postmortem.md). TCNT is never written by either; it free-runs
+ * so that OVF comes every 3.28 ms. */
+#define HEARTBEAT_PORT IO(0xFFFFF738u)
+#define HEARTBEAT_BIT 0x8000u
+#define HEARTBEAT_TICK_US 3277u /* 256 counts * 512 / 40 MHz */
+
+#define WDT_RSTCSR_WOVF 0x80u
+#define WDT_RSTCSR_RESET_ENABLE 0x40u
+#define WDT_RSTCSR_POWER_ON_RESET 0x00u
+#define WDT_RSTCSR_RESERVED_ONES 0x1Fu
 
 /* ---- Entry bus/clock (BSC) setup the working Denso SBL performs at 0xFFFF8000
  * before touching flash, captured from romdrop's tap log (see
@@ -86,7 +122,9 @@ static inline void w32(uintptr_t a, uint32_t v)
 #define FTDAR IO(0xFFFFE806u) /* transfer destination selector (which RAM area the routine lands in) */
 
 #define FKEY_UNLOCK 0xA5u
-#define FCCS_SCO 0x01u   /* start the controller's routine download */
+#define FCCS_FWE 0x80u  /* sampled FWE pin is high: hardware write protection released */
+#define FCCS_FLER 0x10u /* flash error-protection state; cleared only by reset/standby */
+#define FCCS_SCO 0x01u  /* start the controller's routine download */
 #define FPEFEQ_40MHZ 0x0FA0u /* flash operating frequency, 0.01 MHz units => 40.00 MHz */
 
 /* Downloaded on-chip routines land here (the controller places them); called via jsr. */

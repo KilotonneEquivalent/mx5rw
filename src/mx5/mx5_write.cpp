@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <string>
 
 #include "cansdk/uds_client.h"
 #include "mx5/mx5_flash.h"
@@ -34,7 +35,7 @@ const std::vector<uint32_t>& sbl_erase_bases()
     // written out again — a second hand-kept copy of this table is exactly how the
     // 0x8000 block's real 96 KB span gets mis-remembered as 4 KB.
     //
-    // It matches FLASH_ERASE_BASES in firmware/nc_sbl/flash.c, minus the two boot
+    // It matches FLASH_ERASE_BLOCKS in firmware/nc_sbl/flash_map.c, minus the two boot
     // blocks the loader never erases. The loader validates the patched start
     // against its own copy too, so a start this side thinks legal but the loader
     // does not is refused before anything is erased.
@@ -234,29 +235,58 @@ ProbeVerdict verify_probe(const std::vector<uint8_t>& readback, uint32_t address
     return v;
 }
 
-bool patch_sbl_start(std::vector<uint8_t>& sbl, uint32_t start, uint32_t mode)
+namespace
 {
-    // The parameter block is { 'NCSB', start }, both big-endian words. Found by
-    // magic rather than at a fixed offset so the loader can be relaid out freely.
+
+// The loader's parameter block is { 'NCSB', start, mode [, 'SEQ2'] }, big-endian
+// words. Found by magic rather than at a fixed offset so the loader can be
+// relaid out freely. Returns the offset of the magic, or npos.
+std::size_t find_sbl_params(const std::vector<uint8_t>& sbl)
+{
     static constexpr uint8_t kMagic[4] = {0x4E, 0x43, 0x53, 0x42}; // 'NCSB'
     if (sbl.size() < sizeof(kMagic) + 8)
     {
-        return false;
+        return std::string::npos;
     }
     for (std::size_t i = 0; i + sizeof(kMagic) + 8 <= sbl.size(); i += 4) // word-aligned
     {
-        if (!std::equal(std::begin(kMagic), std::end(kMagic), sbl.begin() + static_cast<std::ptrdiff_t>(i)))
+        if (std::equal(std::begin(kMagic), std::end(kMagic), sbl.begin() + static_cast<std::ptrdiff_t>(i)))
         {
-            continue;
+            return i;
         }
+    }
+    return std::string::npos;
+}
+
+} // namespace
+
+bool sbl_speaks_seq(const std::vector<uint8_t>& sbl)
+{
+    const std::size_t at = find_sbl_params(sbl);
+    if (at == std::string::npos || at + 16 > sbl.size())
+    {
+        return false;
+    }
+    // 'SEQ2' — SBL_PROTO_SEQ in sbl.c. 'SEQ1' (counter, no checksum) was never
+    // shipped: it went straight from the 2026-09-02 bench into SEQ2.
+    static constexpr uint8_t kSeq[4] = {0x53, 0x45, 0x51, 0x32};
+    return std::equal(std::begin(kSeq), std::end(kSeq), sbl.begin() + static_cast<std::ptrdiff_t>(at + 12));
+}
+
+bool patch_sbl_start(std::vector<uint8_t>& sbl, uint32_t start, uint32_t mode)
+{
+    static constexpr std::size_t kMagicLen = 4;
+    const std::size_t i = find_sbl_params(sbl);
+    if (i != std::string::npos)
+    {
         const auto put = [&](std::size_t at, uint32_t v) {
             sbl[at + 0] = static_cast<uint8_t>(v >> 24);
             sbl[at + 1] = static_cast<uint8_t>(v >> 16);
             sbl[at + 2] = static_cast<uint8_t>(v >> 8);
             sbl[at + 3] = static_cast<uint8_t>(v);
         };
-        put(i + sizeof(kMagic), start);
-        put(i + sizeof(kMagic) + 4, mode);
+        put(i + kMagicLen, start);
+        put(i + kMagicLen + 4, mode);
         return true;
     }
     return false;
@@ -272,6 +302,56 @@ std::string hex(uint32_t v)
     return buf;
 }
 
+/// The loader's block checksum (SBL_PROTO_SEQ in sbl.c): the plain 32-bit sum of
+/// the block's big-endian words. `n` is a multiple of 4 on every path that uses it.
+uint32_t block_sum(const uint8_t* p, std::size_t n)
+{
+    uint32_t s = 0;
+    for (std::size_t i = 0; i + 4 <= n; i += 4)
+    {
+        s += (uint32_t(p[i]) << 24) | (uint32_t(p[i + 1]) << 16) | (uint32_t(p[i + 2]) << 8) | p[i + 3];
+    }
+    return s;
+}
+
+/// Our loader's "block checksum mismatch" NRC: `7F 36 74 <sum it computed>`.
+constexpr uint8_t kNrcBadBlockSum = 0x74;
+
+/// An unexpected raw answer to `svc`, worded exactly as UdsClient::request words
+/// it ("NRC 0x.. (..) on service 0x.. [data: ..]"), so the loader-error decoders
+/// that parse that text keep working when the transport is driven directly.
+std::string uds_response_text(uint8_t svc, const std::vector<uint8_t>& resp)
+{
+    char buf[64];
+    if (resp.empty())
+    {
+        return "empty diagnostic response";
+    }
+    if (resp[0] == 0x7F)
+    {
+        if (resp.size() < 3)
+        {
+            return "malformed negative response";
+        }
+        std::snprintf(buf, sizeof(buf), "NRC 0x%02X (%s) on service 0x%02X", resp[2], cansdk::nrc_to_string(resp[2]),
+                      svc);
+        std::string msg = buf;
+        if (resp.size() > 3)
+        {
+            msg += " [data:";
+            for (std::size_t i = 3; i < resp.size(); ++i)
+            {
+                std::snprintf(buf, sizeof(buf), " %02X", resp[i]);
+                msg += buf;
+            }
+            msg += "]";
+        }
+        return msg;
+    }
+    std::snprintf(buf, sizeof(buf), "unexpected response SID 0x%02X for service 0x%02X", resp[0], svc);
+    return buf;
+}
+
 /// The PCM's 0x36 handler (RE'd in spec 018) scans each uploaded block for the
 /// 8-byte ASCII marker the ECU keeps at ROM 0x1F68 (NC1/LFH9ED = "*SBL_END"). The
 /// marker must appear in the FINAL upload block and NOWHERE earlier: a marker seen
@@ -282,6 +362,7 @@ std::string hex(uint32_t v)
 /// adapts by generation. `marker8` is the ECU's 0x1F68 bytes (image.data()+0x1F68).
 constexpr std::size_t kSblMarkerSrc = 0x1F68; ///< where the ECU keeps the marker
 constexpr std::size_t kSblMarkerOff = 0x1540; ///< where romdrop stamps it in the upload (block 6)
+constexpr std::size_t kLoaderBlockSize = 0x400; ///< captured framing and SBL receive-buffer capacity
 
 void place_boot_block_marker(std::vector<uint8_t>& blob, const uint8_t* marker8)
 {
@@ -330,6 +411,8 @@ const char* stage_name(WriteStage s)
         return "requesting download";
     case WriteStage::BootBlock:
         return "uploading the loader";
+    case WriteStage::Erase:
+        return "ERASING FLASH — DO NOT INTERRUP";
     case WriteStage::Program:
         return "writing flash";
     case WriteStage::Finalise:
@@ -344,7 +427,11 @@ const char* stage_name(WriteStage s)
 
 bool stage_is_destructive(WriteStage s)
 {
-    return s == WriteStage::Program || s == WriteStage::Finalise;
+    /* Verify happens only after erase/program/finalise have completed. A
+     * timeout, cancellation, or mismatch there means the ECU is modified but
+     * not proven good, so callers must keep showing the do-not-start warning. */
+    return s == WriteStage::Erase || s == WriteStage::Program || s == WriteStage::Finalise ||
+           s == WriteStage::Verify;
 }
 
 Mx5Writer::Mx5Writer(IChannel& channel, cansdk::IsoTpConfig cfg) : channel_(channel), cfg_(cfg)
@@ -389,28 +476,151 @@ Result<void> Mx5Writer::request_download()
     return {};
 }
 
-Result<void> Mx5Writer::transfer(const uint8_t* data, std::size_t size, WriteStage stage, std::size_t progress_base,
-                                 std::size_t progress_total, const Progress& progress)
+void Mx5Writer::begin_events()
 {
+    resent_blocks_ = 0;
+    notes_.clear();
+}
+
+void Mx5Writer::finish_report(WriteReport& report) const
+{
+    report.resent_blocks = resent_blocks_;
+    report.notes = notes_;
+}
+
+Result<void> Mx5Writer::transfer(const uint8_t* data, std::size_t size, WriteStage stage, std::size_t progress_base,
+                                 std::size_t progress_total, const Progress& progress, bool sequenced)
+{
+    if (block_size_ == 0)
+    {
+        return Result<void>::error("transfer block size must be non-zero");
+    }
+
     cansdk::IsoTpConfig cfg = cfg_;
     cfg.total_timeout_ms = kProgramTimeoutMs;
     cfg.p2_timeout_ms = kProgramTimeoutMs;
 
-    // BRICK INVARIANT (GitHub #12): NEVER resend a 36 TransferData block. A block
-    // has no sequence counter, so a resend is applied twice by the loader and
-    // corrupts the write — a failed block aborts the whole write, it does not
-    // retry. (Reads are idempotent and may retry; writes must not.)
+    // BRICK INVARIANT (GitHub #12): on the RAW stream (boot ROM, stock Denso
+    // loader) NEVER resend a 36 TransferData block. It has no sequence counter,
+    // so a resend is applied twice by the loader and corrupts the write — a
+    // failed block aborts the whole write, it does not retry. (Reads are
+    // idempotent and may retry; writes must not.)
+    //
+    // The SEQUENCED stream of our loader (`36 <bsc> <sum32> <data>`) is the one
+    // place a block may go again, and only when the loader says it programmed
+    // nothing: it answered `76 <previous bsc>` (it saw the block it had already
+    // programmed — a replay) or `7F 36 74 <sum>` (the data under this counter
+    // does not add up to what we sent — a stale payload: on the 2026-09-02 bench
+    // five of 1016 blocks arrived with a fresh counter over the PREVIOUS block's
+    // bytes). Re-sending is then safe by construction: a block the loader HAS
+    // programmed is acknowledged, not applied again. Any other answer aborts.
+    constexpr int kMaxSendsPerBlock = 4;
+    uint8_t bsc = 0;
     for (std::size_t at = 0; at < size; at += block_size_)
     {
         const std::size_t n = size - at < block_size_ ? size - at : block_size_;
+        bsc = static_cast<uint8_t>(bsc + 1); // first block is 1; wraps 0xFF -> 0x00 (ISO 14229)
+        const uint32_t sum = sequenced ? block_sum(data + at, n) : 0;
+        const std::string where = "transferData 36 at +" + hex(static_cast<uint32_t>(at)) + ": ";
 
-        cansdk::IsoTpTransport tp(channel_, cfg);
-        cansdk::UdsClient uds(tp);
-        // 36 + raw bytes. No sequence counter, no address: the loader appends.
-        const std::vector<uint8_t> params(data + at, data + at + n);
-        if (auto r = uds.request(0x36, params); !r)
+        // 36 [bsc sum32] + raw bytes. No address: the loader keeps a running pointer.
+        std::vector<uint8_t> pdu;
+        pdu.reserve(1 + 5 + n);
+        pdu.push_back(0x36);
+        if (sequenced)
         {
-            return Result<void>::error("transferData 36 at +" + hex(static_cast<uint32_t>(at)) + ": " + r.error());
+            pdu.push_back(bsc);
+            pdu.push_back(static_cast<uint8_t>(sum >> 24));
+            pdu.push_back(static_cast<uint8_t>(sum >> 16));
+            pdu.push_back(static_cast<uint8_t>(sum >> 8));
+            pdu.push_back(static_cast<uint8_t>(sum));
+        }
+        pdu.insert(pdu.end(), data + at, data + at + n);
+
+        for (int attempt = 1;; ++attempt)
+        {
+            cansdk::IsoTpTransport tp(channel_, cfg);
+            if (!sequenced)
+            {
+                cansdk::UdsClient uds(tp);
+                const std::vector<uint8_t> params(pdu.begin() + 1, pdu.end());
+                if (auto r = uds.request(0x36, params); !r)
+                {
+                    return Result<void>::error(where + r.error());
+                }
+                break;
+            }
+
+            // Sequenced: read the loader's answer raw. Its two "not programmed,
+            // send it again" replies are decided here; everything else is turned
+            // into the same text UdsClient would produce, so the NRC decoders
+            // (mx5_postmortem.h) keep working on it.
+            if (auto s = tp.send(pdu); !s)
+            {
+                return Result<void>::error(where + s.error());
+            }
+            std::vector<uint8_t> resp;
+            const int max_pending = cfg.max_response_pending > 0 ? cfg.max_response_pending : 8;
+            for (int pending = 0;; ++pending)
+            {
+                auto r = tp.recv(cfg.total_timeout_ms);
+                if (!r)
+                {
+                    return Result<void>::error(where + r.error());
+                }
+                resp = *r;
+                const bool busy = resp.size() >= 3 && resp[0] == 0x7F && resp[2] == 0x78;
+                if (!busy || pending >= max_pending)
+                {
+                    break;
+                }
+            }
+
+            std::string saw; // non-empty: the loader programmed nothing, and says so
+            if (resp.size() == 2 && resp[0] == 0x76)
+            {
+                const uint8_t echoed = resp[1];
+                if (echoed == bsc)
+                {
+                    break; // programmed and read back
+                }
+                if (echoed != static_cast<uint8_t>(bsc - 1))
+                {
+                    return Result<void>::error(where + "loader echoed block sequence counter " + hex(echoed) +
+                                               ", sent " + hex(bsc) + " — the stream is out of step, aborting");
+                }
+                saw = "the loader received the PREVIOUS block again (echoed " + hex(echoed) + ")";
+            }
+            else if (resp.size() == 7 && resp[0] == 0x7F && resp[1] == 0x36 && resp[2] == kNrcBadBlockSum)
+            {
+                const uint32_t seen = (uint32_t(resp[3]) << 24) | (uint32_t(resp[4]) << 16) |
+                                      (uint32_t(resp[5]) << 8) | resp[6];
+                char buf[112];
+                std::snprintf(buf, sizeof(buf),
+                              "the loader received data that does not add up to this block (sum %08X, sent %08X)", seen,
+                              sum);
+                saw = buf;
+                if (at >= block_size_ && seen == block_sum(data + at - block_size_, block_size_))
+                {
+                    saw += " — it is the PREVIOUS block's data under this block's counter";
+                }
+            }
+            else
+            {
+                return Result<void>::error(where + uds_response_text(0x36, resp));
+            }
+
+            const bool give_up = attempt >= kMaxSendsPerBlock;
+            char note[256];
+            std::snprintf(note, sizeof(note), "block at +0x%X (bsc 0x%02X): %s and programmed nothing — %s",
+                          static_cast<unsigned>(at), bsc, saw.c_str(), give_up ? "giving up" : "re-sending");
+            notes_.emplace_back(note);
+            if (give_up)
+            {
+                return Result<void>::error(where + "the loader keeps receiving a stale block (" +
+                                           std::to_string(attempt) + " sends) — the adapter is replaying, aborting");
+            }
+            ++resent_blocks_;
         }
 
         if (progress && !progress({stage, progress_base + at + n, progress_total}))
@@ -446,6 +656,15 @@ Result<void> Mx5Writer::upload_loader(const std::vector<uint8_t>& sbl, const Pro
     {
         return Result<void>::error("SBL is " + std::to_string(sbl.size()) +
                                    " bytes, larger than the 0x1800 boot block");
+    }
+    if (sbl == embedded_sbl())
+    {
+        return Result<void>::error("upload_loader() cannot run the embedded write/erase SBL — it starts erasing "
+                                   "on its final upload frame; use write_via_sbl() instead");
+    }
+    if (block_size_ != kLoaderBlockSize)
+    {
+        return Result<void>::error("loader transfers require 0x400-byte blocks");
     }
 
     // The PCM copies exactly kBootBlockSize bytes into on-chip RAM at 0xFFFF8000
@@ -528,6 +747,10 @@ WriteReport Mx5Writer::write(const std::vector<uint8_t>& image, const FlashPlan&
         return fail(WriteStage::Idle,
                     "image is " + std::to_string(image.size()) + " bytes, expected " + std::to_string(kNcRomSize));
     }
+    if (block_size_ != kLoaderBlockSize)
+    {
+        return fail(WriteStage::Idle, "loader transfers require 0x400-byte blocks");
+    }
     if (plan.start < kMinFlashStart || plan.end > image.size() || plan.start >= plan.end)
     {
         return fail(WriteStage::Idle, "the plan does not describe a writable span");
@@ -575,15 +798,31 @@ WriteReport Mx5Writer::write(const std::vector<uint8_t>& image, const FlashPlan&
 
     // The loader: image[0x0000:0x1800]. Sent from the image being written, not
     // from an embedded copy, exactly as romdrop does — the region is identical
-    // across NC calibrations and is never itself flashed.
+    // across NC calibrations and is never itself flashed. The final frame starts
+    // that loader and can erase before replying, so it is the destructive
+    // boundary even though it still carries boot-block bytes.
     report.reached = WriteStage::BootBlock;
-    if (auto r = transfer(image.data(), kBootBlockSize, WriteStage::BootBlock, 0, total, progress); !r)
+    const std::size_t upload_head = kBootBlockSize - block_size_;
+    if (auto r = transfer(image.data(), upload_head, WriteStage::BootBlock, 0, total, progress); !r)
     {
         return fail(WriteStage::BootBlock, r.error());
     }
 
-    // Past this line the flash is being erased. There is no going back to a
-    // working ECU except by completing a write.
+    // Announce the destructive boundary before sending it. Returning false from
+    // this tick is still safe: the final loader frame has not left the host.
+    if (!tick(WriteStage::Erase, upload_head))
+    {
+        return fail(WriteStage::BootBlock, "cancelled before erase");
+    }
+    report.reached = WriteStage::Erase;
+    if (auto r = transfer(image.data() + upload_head, block_size_, WriteStage::Erase, upload_head, total, progress);
+        !r)
+    {
+        return fail(WriteStage::Erase, r.error());
+    }
+
+    // Past the final loader frame the flash may be erased. There is no going
+    // back to a working ECU except by completing a write.
     report.reached = WriteStage::Program;
     if (auto r =
             transfer(image.data() + plan.start, plan.length(), WriteStage::Program, kBootBlockSize, total, progress);
@@ -663,6 +902,7 @@ WriteReport Mx5Writer::write_via_sbl(const std::vector<uint8_t>& image, const st
     // end of flash. Record what will actually happen.
     report.start = start;
     report.length = kNcRomSize - start;
+    begin_events();
 
     const auto fail = [&](WriteStage stage, const std::string& why, bool destructive)
     {
@@ -670,6 +910,7 @@ WriteReport Mx5Writer::write_via_sbl(const std::vector<uint8_t>& image, const st
         report.reached = stage;
         report.error = why;
         report.ecu_may_be_partial = destructive;
+        finish_report(report);
         return report;
     };
 
@@ -678,6 +919,10 @@ WriteReport Mx5Writer::write_via_sbl(const std::vector<uint8_t>& image, const st
     if (sbl.empty())
     {
         return fail(WriteStage::Idle, "no write-SBL supplied (assets/mx5/nc_sbl.bin missing at build)", false);
+    }
+    if (block_size_ != kLoaderBlockSize)
+    {
+        return fail(WriteStage::Idle, "loader transfers require 0x400-byte blocks", false);
     }
     if (sbl.size() > kBootBlockSize)
     {
@@ -702,9 +947,8 @@ WriteReport Mx5Writer::write_via_sbl(const std::vector<uint8_t>& image, const st
     // is wrong runs garbage with the flash already erased — a brick, not an
     // error. So refuse rather than guess.
     //
-    // Only OUR loader is gated. An operator who passes a real Denso loader for
-    // their own car (mx5write --sbl) has supplied the right one for that ECU,
-    // and that is exactly the bench path we want to keep open.
+    // Only OUR loader is gated. Library callers that explicitly provide another
+    // loader are responsible for matching it to the target generation.
     if (sbl == embedded_sbl())
     {
         const NcGeneration gen = nc_generation(image);
@@ -713,7 +957,8 @@ WriteReport Mx5Writer::write_via_sbl(const std::vector<uint8_t>& image, const st
             return fail(WriteStage::Idle,
                         std::string("this image is ") + nc_generation_name(gen) +
                             " (generation byte 0x2030), and the built-in write-SBL has only been validated on NC1. "
-                            "Supply a loader for this generation with --sbl, or flash with the vendor tool.",
+                            "Use a loader validated for this generation through the library API, or flash with the "
+                            "vendor tool.",
                         false);
         }
     }
@@ -810,12 +1055,17 @@ WriteReport Mx5Writer::write_via_sbl(const std::vector<uint8_t>& image, const st
     // 4b. The FINAL boot-block frame: as it lands the loader runs flash_init and
     //     erases the 14 calibration blocks (one 78 per block, then the 76 that is
     //     this frame's positive response). The erase is now underway — from here a
-    //     failure may leave the flash partly written, so it is destructive. Marking
-    //     the erase as its own step is why Program begins exactly here.
-    report.reached = WriteStage::Program;
-    if (auto r = transfer(blob.data() + upload_head, block_size_, WriteStage::Program, upload_head, total, progress); !r)
+    //     failure may leave the flash partly written, so it is destructive.
+    //     Emit the Erase tick BEFORE the request: this is both the operator's
+    //     unambiguous do-not-interrupt warning and the last safe cancellation.
+    if (!tick(WriteStage::Erase, upload_head))
     {
-        return fail(WriteStage::Program, r.error(), /*destructive=*/true);
+        return fail(WriteStage::BootBlock, "cancelled before erase", /*destructive=*/false);
+    }
+    report.reached = WriteStage::Erase;
+    if (auto r = transfer(blob.data() + upload_head, block_size_, WriteStage::Erase, upload_head, total, progress); !r)
+    {
+        return fail(WriteStage::Erase, r.error(), /*destructive=*/true);
     }
 
     // 5. The calibration region: image[start : end]. The SBL holds its own
@@ -825,7 +1075,11 @@ WriteReport Mx5Writer::write_via_sbl(const std::vector<uint8_t>& image, const st
     //    come from the same `start` here, which is the only thing keeping them in
     //    step. length is a whole multiple of the 0x400 block and the 0x80 program
     //    unit, so no tail padding is needed and the pointer lands on end.
-    if (auto r = transfer(image.data() + start, report.length, WriteStage::Program, kBootBlockSize, total, progress);
+    //    A loader that carries 'SEQ2' gets the sequenced stream (36 <bsc> <sum> ...),
+    //    which is what makes a replayed block detectable and re-sendable.
+    report.reached = WriteStage::Program;
+    if (auto r = transfer(image.data() + start, report.length, WriteStage::Program, kBootBlockSize, total, progress,
+                          sbl_speaks_seq(blob));
         !r)
     {
         return fail(WriteStage::Program, r.error(), /*destructive=*/true);
@@ -848,6 +1102,7 @@ WriteReport Mx5Writer::write_via_sbl(const std::vector<uint8_t>& image, const st
     report.ecu_may_be_partial = false;
     report.needs_power_cycle = true;
     report.verified_bytes = 0;
+    finish_report(report);
     (void)tick(WriteStage::Done, total);
     return report;
 }
@@ -858,12 +1113,14 @@ WriteReport Mx5Writer::probe_program(const std::vector<uint8_t>& image, const st
     WriteReport report;
     report.start = address;
     report.length = data.size();
+    begin_events();
 
     const auto fail = [&](WriteStage stage, const std::string& why, bool destructive) {
         report.ok = false;
         report.reached = stage;
         report.error = why;
         report.ecu_may_be_partial = destructive;
+        finish_report(report);
         return report;
     };
 
@@ -873,6 +1130,10 @@ WriteReport Mx5Writer::probe_program(const std::vector<uint8_t>& image, const st
     if (sbl.empty())
     {
         return fail(WriteStage::Idle, "no write-SBL supplied", false);
+    }
+    if (block_size_ != kLoaderBlockSize)
+    {
+        return fail(WriteStage::Idle, "loader transfers require 0x400-byte blocks", false);
     }
     const ProbeTarget target = check_probe_target(image, address, static_cast<uint32_t>(data.size()));
     if (!target.safe())
@@ -931,7 +1192,9 @@ WriteReport Mx5Writer::probe_program(const std::vector<uint8_t>& image, const st
     }
 
     report.reached = WriteStage::Program;
-    if (auto r = transfer(data.data(), data.size(), WriteStage::Program, kBootBlockSize, total, progress); !r)
+    if (auto r = transfer(data.data(), data.size(), WriteStage::Program, kBootBlockSize, total, progress,
+                          sbl_speaks_seq(blob));
+        !r)
     {
         // Still not destructive: nothing was erased, and a half-programmed span of
         // previously-blank flash is read by nothing.
@@ -949,6 +1212,7 @@ WriteReport Mx5Writer::probe_program(const std::vector<uint8_t>& image, const st
     report.ecu_may_be_partial = false;
     report.needs_power_cycle = true; // the loader reboots into the bootloader
     report.verified_bytes = 0;
+    finish_report(report);
     (void)tick(WriteStage::Done, total);
     return report;
 }
@@ -976,6 +1240,21 @@ WriteReport Mx5Writer::erase_block(const std::vector<uint8_t>& image, const std:
     if (sbl.empty())
     {
         return fail(WriteStage::Idle, "no write-SBL supplied", false);
+    }
+    if (block_size_ != kLoaderBlockSize)
+    {
+        return fail(WriteStage::Idle, "loader transfers require 0x400-byte blocks", false);
+    }
+    if (sbl.size() > kBootBlockSize)
+    {
+        return fail(WriteStage::Idle,
+                    "write-SBL is " + std::to_string(sbl.size()) + " bytes, larger than the 0x1800 boot block", false);
+    }
+    if (image.size() != kNcRomSize)
+    {
+        return fail(WriteStage::Idle,
+                    "image is " + std::to_string(image.size()) + " bytes, expected " + std::to_string(kNcRomSize),
+                    false);
     }
     const auto& bases = sbl_erase_bases();
     if (std::find(bases.begin(), bases.end(), block) == bases.end())
@@ -1023,14 +1302,29 @@ WriteReport Mx5Writer::erase_block(const std::vector<uint8_t>& image, const std:
         return fail(WriteStage::Prepare, r.error(), false);
     }
 
-    // Upload the loader. The final boot-block frame makes it run and erase the top
-    // block (78 cadence, then 76) — from here on a failure IS destructive.
+    // Upload all but the final loader frame. These bytes only populate RAM, so a
+    // failure is recoverable and must not raise the partial-flash alarm.
     report.reached = WriteStage::BootBlock;
-    if (auto r = transfer(blob.data(), kBootBlockSize, WriteStage::BootBlock, 0, total, progress); !r)
+    const std::size_t upload_head = kBootBlockSize - block_size_;
+    if (auto r = transfer(blob.data(), upload_head, WriteStage::BootBlock, 0, total, progress); !r)
     {
-        // The boot upload itself precedes the erase, so a failure here erased nothing.
-        const bool destructive = report.reached != WriteStage::BootBlock;
-        return fail(WriteStage::BootBlock, r.error(), destructive);
+        return fail(WriteStage::BootBlock, r.error(), /*destructive=*/false);
+    }
+
+    // The FINAL boot-block frame starts the loader. It downloads flash routines
+    // and erases the requested block before acknowledging this same request, so
+    // any failure from this point may mean that flash has already changed.
+    // Tell the operator before it leaves; cancellation at this tick is the last
+    // point at which the ECU is guaranteed unchanged.
+    if (!tick(WriteStage::Erase, upload_head))
+    {
+        return fail(WriteStage::BootBlock, "cancelled before erase", /*destructive=*/false);
+    }
+    report.reached = WriteStage::Erase;
+    if (auto r = transfer(blob.data() + upload_head, block_size_, WriteStage::Erase, upload_head, total, progress);
+        !r)
+    {
+        return fail(WriteStage::Erase, r.error(), /*destructive=*/true);
     }
 
     // No program stream — erase-only. Straight to transfer-exit; the loader answers
@@ -1047,6 +1341,182 @@ WriteReport Mx5Writer::erase_block(const std::vector<uint8_t>& image, const std:
     report.needs_power_cycle = true;
     (void)tick(WriteStage::Done, total);
     return report;
+}
+
+PostMortem Mx5Writer::post_mortem(const std::vector<uint8_t>& image, const std::vector<uint8_t>& sbl)
+{
+    PostMortem pm;
+    const auto fail = [&](EcuState state, std::string why) {
+        pm.state = state;
+        pm.ok = false;
+        pm.error = std::move(why);
+        return pm;
+    };
+    if (sbl.empty())
+    {
+        return fail(EcuState::Unknown, "no write-SBL supplied");
+    }
+    if (image.size() < kSblMarkerSrc + 8)
+    {
+        return fail(EcuState::Unknown, "the image is too short to supply the boot-block marker");
+    }
+    if (block_size_ != kLoaderBlockSize)
+    {
+        return fail(EcuState::Unknown, "loader transfers require 0x400-byte blocks");
+    }
+
+    // One raw request, one short wait, no responsePending tolerance: we want to
+    // know who is there, not to get a job done. A late answer to the request the
+    // write timed out on may still be queued in the adapter, so discard replies
+    // that are not to the SID we just sent.
+    const auto probe = [&](std::vector<uint8_t> req) -> std::vector<uint8_t> {
+        cansdk::IsoTpConfig cfg = cfg_;
+        cfg.p2_timeout_ms = 1000;
+        cfg.total_timeout_ms = 1500;
+        cansdk::IsoTpTransport tp(channel_, cfg);
+        if (!tp.send(req))
+        {
+            return {};
+        }
+        for (int tries = 0; tries < 4; ++tries)
+        {
+            auto r = tp.recv(cfg.total_timeout_ms);
+            if (!r)
+            {
+                return {};
+            }
+            const auto& b = *r;
+            const bool positive = !b.empty() && b[0] == (req[0] | 0x40);
+            const bool negative = b.size() >= 3 && b[0] == 0x7F && b[1] == req[0];
+            if (positive || negative)
+            {
+                return b;
+            }
+        }
+        return {};
+    };
+
+    // Read the eleven words through whoever is serving `22 <idx>`.
+    const auto dump = [&](std::string& err) -> bool {
+        cansdk::IsoTpTransport tp(channel_, cfg_);
+        cansdk::UdsClient uds(tp);
+        for (uint8_t idx = 0; idx < kBbWords; ++idx)
+        {
+            auto r = uds.request(0x22, {idx});
+            if (!r)
+            {
+                err = "black-box word " + std::to_string(idx) + ": " + r.error();
+                return false;
+            }
+            if (r->size() < 5 || (*r)[0] != idx)
+            {
+                err = "black-box word " + std::to_string(idx) + ": malformed answer";
+                return false;
+            }
+            pm.words[idx] = (uint32_t((*r)[1]) << 24) | (uint32_t((*r)[2]) << 16) | (uint32_t((*r)[3]) << 8) |
+                            (*r)[4];
+        }
+        pm.have_record = pm.words[kBbMagic] == kBbMagicValue;
+        return true;
+    };
+
+    // 1. Is our loader still there, parked behind its negative response?
+    {
+        const std::vector<uint8_t> r = probe({0x22, static_cast<uint8_t>(kBbSource)});
+        if (!r.empty() && r[0] == 0x62)
+        {
+            pm.state = EcuState::SblParked;
+            std::string err;
+            if (!dump(err))
+            {
+                return fail(EcuState::SblParked, err);
+            }
+            pm.ok = true;
+            pm.error = "the loader is still resident; it is left parked (no reset was sent)";
+            return pm;
+        }
+    }
+
+    // 2. Who answers TesterPresent? The boot ROM says 7E; our loader, if it is
+    //    still in its data loop, refuses with 7F 3E 11.
+    {
+        const std::vector<uint8_t> r = probe({0x3E, 0x01});
+        if (r.empty())
+        {
+            return fail(EcuState::Silent,
+                        "nothing answers on the bus. The PCM is hung (or its watchdog reset it into a state that does "
+                        "not talk), so the black box cannot be read over CAN. A power cycle clears it — if you have "
+                        "a debugger/CN400, dump RAM 0xFFFF7FC0..0xFFFF7FE3 and 0xFFFF1FC0..0xFFFF1FE3 first.");
+        }
+        if (r[0] == 0x7F)
+        {
+            return fail(EcuState::SblStreaming,
+                        "the loader is alive and still waiting for TransferData: it did NOT fail — the host timed "
+                        "out first (an erase that ran past the 60 s budget?). Check the CAN trace for a late 76/78. "
+                        "Nothing was read; the loader has no session to re-enter.");
+        }
+        if (r[0] != 0x7E)
+        {
+            return fail(EcuState::Unknown, "unexpected answer to TesterPresent: " + hex(r[0]));
+        }
+    }
+
+    // 3. The boot ROM is back. Re-upload our loader in post-mortem mode: no
+    //    FWE, no download, no erase — it answers the last frame at once and
+    //    serves the previous run's record out of RAM.
+    pm.state = EcuState::Bootloader;
+    cfg_.max_response_pending = 32; // the ROM may 78 while copying the loader
+    std::vector<uint8_t> blob = sbl;
+    blob.resize(kBootBlockSize, 0xFF);
+    place_boot_block_marker(blob, image.data() + kSblMarkerSrc);
+    if (!patch_sbl_start(blob, kMinFlashStart, kSblModePostMortem))
+    {
+        return fail(EcuState::Bootloader, "this loader carries no mode parameter, so it cannot serve a post-mortem");
+    }
+    if (auto r = bring_up(); !r)
+    {
+        return fail(EcuState::Bootloader, "re-entering the programming session: " + r.error());
+    }
+    // Boot ROM or application firmware? Both answer 3E/10/27 alike; only the
+    // application serves ReadMemoryByAddress (the boot ROM refuses 23). A
+    // healthy PCM — or one whose previous run completed and rebooted into its
+    // firmware — is the application; a blank/partial flash leaves the ROM.
+    {
+        const std::vector<uint8_t> r = probe({0x23, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04});
+        if (!r.empty() && r[0] == 0x63)
+        {
+            pm.state = EcuState::Application;
+        }
+    }
+    (void)read_flash_counter(); // the ECU wants to see this before it accepts 34
+    if (auto r = request_download(); !r)
+    {
+        return fail(pm.state, r.error());
+    }
+    if (auto r = transfer(blob.data(), blob.size(), WriteStage::BootBlock, 0, blob.size(), {}); !r)
+    {
+        return fail(pm.state, "uploading the loader in post-mortem mode: " + r.error());
+    }
+    std::string err;
+    if (!dump(err))
+    {
+        return fail(pm.state, err);
+    }
+    pm.ok = true;
+    // 37 → 77 → watchdog reset: back into the boot ROM (where recovery expects
+    // it) or, on a healthy PCM, its firmware. The record is already in hand; a
+    // hiccup here is only a note.
+    const char* back = pm.state == EcuState::Application ? "its firmware" : "its boot ROM";
+    if (auto r = transfer_exit(); !r)
+    {
+        pm.error = "record read; the loader did not confirm the hand-back (" + r.error() +
+                   ") — power-cycle before doing anything else";
+    }
+    else
+    {
+        pm.error = std::string("record read; the PCM was reset back into ") + back;
+    }
+    return pm;
 }
 
 } // namespace canmatik::mx5

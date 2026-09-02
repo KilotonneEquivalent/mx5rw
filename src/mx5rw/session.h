@@ -128,12 +128,19 @@ public:
     [[nodiscard]] mx5::WriteReport erase_block(const std::vector<uint8_t>& image, const std::vector<uint8_t>& sbl,
                                                uint32_t block, ProgressFn progress = {});
 
+    /// After a failed SBL write, BEFORE any power cycle: read what our loader
+    /// recorded (see `mx5::Mx5Writer::post_mortem` / mx5_postmortem.h). Touches
+    /// no flash. Uses the embedded loader; the exchange is traced to
+    /// flash-postmortem-*.asc.
+    [[nodiscard]] mx5::PostMortem post_mortem(const std::vector<uint8_t>& image);
+
     /// Hard-reset the ECU (UDS `11 01`) — the normal post-flash finalize that
     /// reboots into the freshly written firmware (as romdrop/nc-flash do). The
     /// stock Denso loader honours it; our clean-room SBL now reboots itself after
     /// the 77 (GitHub #16), so this is redundant with our loader and only matters
-    /// for an injected one. A missing or late reply is treated as success (the ECU
-    /// reset before answering). Call only after a write reports `ok`.
+    /// for an injected one. A timeout/no-response is treated as success only after
+    /// the request was sent; send failures, NRCs, and malformed replies fail.
+    /// Call only after a write reports `ok`.
     [[nodiscard]] Result<void> ecu_reset();
 
     /// The live channel, for callers that need the raw transport (flash, live

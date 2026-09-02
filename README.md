@@ -8,7 +8,7 @@ Knowns MazdaEdit key by default
 ## Build
 
 ```
-git clone --recursive <this repo>          # brings the cansdk submodule
+git clone --recursive <this repo>          # brings the cansdk and tinylog (CLI session log) submodules
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
@@ -23,8 +23,13 @@ your J2534 provider library and the CLI is built too.
 - **`mx5rw` CLI** — one tool for the full cycle:
   ```
   mx5rw read [out] [--key S]                     unlock + download
-  mx5rw write --image R --sbl L [--probe|--erase|--diff C] [--write]
+  mx5rw write --image R [--diff C] [--write]
+  mx5rw write --image R --postmortem              after a failed write, before any power cycle:
+                                                  read the loader's black box (docs/postmortem.md)
   mx5rw show-key  --image R                       show the key secret
   mx5rw set-key   --image R [--salt S|--lfsr H] --out O
   mx5rw reset-key --image R --out O
-  ``
+  ```
+  `read` and `write` also write everything they print to `mx5rw-<cmd>-<stamp>.log`
+  in the working directory (TinyLog), beside the `flash-*.asc` CAN traces — a bench
+  failure comes with its own transcript.

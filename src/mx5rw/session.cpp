@@ -107,13 +107,19 @@ struct TraceSave
     std::string error;
 };
 
-// Save a captured exchange to <trace_dir>/<prefix>-<stamp>.asc, falling back to
-// the system temp dir when that folder is not writable. Shared by the write path
-// and the SBL fast read — the one artifact that makes a failed exchange debuggable.
-TraceSave save_trace_asc(CapturingChannel& capture, const std::string& prefix, const std::string& trace_dir)
+struct TraceTargets
+{
+    std::string primary;
+    std::string fallback;
+};
+
+TraceTargets trace_targets(const std::string& prefix, const std::string& trace_dir)
 {
     char stamp[32] = {};
-    const std::time_t now = std::time(nullptr);
+    const auto wall_now = std::chrono::system_clock::now();
+    const std::time_t now = std::chrono::system_clock::to_time_t(wall_now);
+    const auto millis =
+        std::chrono::duration_cast<std::chrono::milliseconds>(wall_now.time_since_epoch()).count() % 1000;
     std::tm tm{};
 #ifdef _WIN32
     localtime_s(&tm, &now);
@@ -121,7 +127,9 @@ TraceSave save_trace_asc(CapturingChannel& capture, const std::string& prefix, c
     localtime_r(&now, &tm);
 #endif
     std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
-    const std::string filename = prefix + "-" + stamp + ".asc";
+    char subsecond[8] = {};
+    std::snprintf(subsecond, sizeof(subsecond), "-%03lld", static_cast<long long>(millis));
+    const std::string filename = prefix + "-" + stamp + subsecond + ".asc";
 
     namespace fs = std::filesystem;
     const auto to_utf8 = [](const fs::path& p)
@@ -133,15 +141,24 @@ TraceSave save_trace_asc(CapturingChannel& capture, const std::string& prefix, c
     std::error_code ec;
     fs::path dir = trace_dir.empty() ? fs::current_path(ec) : canmatik::path_from_utf8(trace_dir);
     fs::create_directories(dir, ec);
+    const fs::path primary = fs::absolute(dir / canmatik::path_from_utf8(filename), ec);
+    const fs::path fallback = fs::absolute(fs::temp_directory_path(ec) / canmatik::path_from_utf8(filename), ec);
+    return {to_utf8(primary), to_utf8(fallback)};
+}
 
-    std::string target = to_utf8(dir / canmatik::path_from_utf8(filename));
+// Save a captured exchange to <trace_dir>/<prefix>-<stamp>.asc, falling back to
+// the system temp dir when that folder is not writable. Shared by the write path
+// and the SBL fast read — the one artifact that makes a failed exchange debuggable.
+TraceSave save_trace_asc(CapturingChannel& capture, const std::string& prefix, const std::string& trace_dir)
+{
+    const TraceTargets targets = trace_targets(prefix, trace_dir);
+    std::string target = targets.primary;
     auto r = capture.save_asc(target);
     if (!r)
     {
-        const std::string fallback = to_utf8(fs::temp_directory_path(ec) / canmatik::path_from_utf8(filename));
-        if (auto r2 = capture.save_asc(fallback); r2)
+        if (auto r2 = capture.save_asc(targets.fallback); r2)
         {
-            target = fallback;
+            target = targets.fallback;
             r = r2;
         }
     }
@@ -149,7 +166,31 @@ TraceSave save_trace_asc(CapturingChannel& capture, const std::string& prefix, c
     {
         return TraceSave{"", r.error()};
     }
-    return TraceSave{to_utf8(fs::absolute(canmatik::path_from_utf8(target), ec)), ""};
+    return TraceSave{target, ""};
+}
+
+// Open a trace before touching the ECU and flush every record as it arrives.
+// A normal end-of-call save is too late when the adapter wedges and the operator
+// must Ctrl-C a destructive request.
+TraceSave start_live_trace_asc(CapturingChannel& capture, const std::string& prefix, const std::string& trace_dir)
+{
+    const TraceTargets targets = trace_targets(prefix, trace_dir);
+    if (auto r = capture.start_live_asc(targets.primary); r)
+    {
+        return TraceSave{targets.primary, ""};
+    }
+    if (targets.fallback != targets.primary)
+    {
+        if (auto r = capture.start_live_asc(targets.fallback); r)
+        {
+            return TraceSave{targets.fallback, ""};
+        }
+        else
+        {
+            return TraceSave{"", r.error()};
+        }
+    }
+    return TraceSave{"", "cannot open a live CAN trace at " + targets.primary};
 }
 } // namespace
 
@@ -288,6 +329,17 @@ mx5::WriteReport Mx5Session::write_rom(const std::vector<uint8_t>& image, const 
     // Capture the whole exchange. A flash is a few thousand frames, and if it
     // fails the trace is the only way to tell where the bytes actually went.
     CapturingChannel capture(*channel_);
+    const TraceSave live_trace = start_live_trace_asc(capture, "flash", trace_dir_);
+    if (live_trace.path.empty())
+    {
+        report.error = "refusing a destructive write because a durable CAN trace could not be opened: " +
+                       live_trace.error;
+        log(Severity::Error, report.error);
+        return report;
+    }
+    report.capture_path = live_trace.path;
+    log(Severity::Info, "live CAN trace: " + live_trace.path);
+
     mx5::Mx5Writer writer(capture, model_->isotp);
     report = writer.write(image, plan,
                           [&](const mx5::WriteProgress& wp)
@@ -303,20 +355,15 @@ mx5::WriteReport Mx5Session::write_rom(const std::vector<uint8_t>& image, const 
                               return progress(p);
                           });
 
-    // Save the trace unconditionally, success or failure — the successful one
-    // is what confirms the placement model; the failed one is what debugs it.
-    // Lands in the app's own folder (the old code wrote a bare relative name into
-    // the working directory, often read-only under a shortcut), with a temp-dir
-    // fallback so the one artifact that debugs a flash is never lost.
-    if (auto saved = save_trace_asc(capture, "flash", trace_dir_); !saved.path.empty())
+    report.capture_path = live_trace.path;
+    if (auto finished = capture.finish_live_asc(); finished)
     {
-        report.capture_path = saved.path;
         log(Severity::Info,
-            "CAN trace of this write saved to " + saved.path + " (" + std::to_string(capture.size()) + " frames)");
+            "CAN trace of this write saved to " + live_trace.path + " (" + std::to_string(capture.size()) + " frames)");
     }
     else
     {
-        log(Severity::Warning, "could not save the CAN trace: " + saved.error);
+        log(Severity::Warning, "live CAN trace reported a write error: " + finished.error());
     }
 
     if (report.ok)
@@ -388,6 +435,17 @@ mx5::WriteReport Mx5Session::erase_block(const std::vector<uint8_t>& image, cons
                                " — wipes it to 0xFF; its checksums are invalid until re-flashed");
 
     CapturingChannel capture(*channel_);
+    const TraceSave live_trace = start_live_trace_asc(capture, "flash-erase", trace_dir_);
+    if (live_trace.path.empty())
+    {
+        report.error = "refusing a destructive erase because a durable CAN trace could not be opened: " +
+                       live_trace.error;
+        log(Severity::Error, report.error);
+        return report;
+    }
+    report.capture_path = live_trace.path;
+    log(Severity::Info, "live CAN trace: " + live_trace.path);
+
     mx5::Mx5Writer writer(capture, model_->isotp);
     report = writer.erase_block(image, sbl, block,
                                 [&](const mx5::WriteProgress& wp)
@@ -402,10 +460,14 @@ mx5::WriteReport Mx5Session::erase_block(const std::vector<uint8_t>& image, cons
                                     p.stage = mx5::stage_name(wp.stage);
                                     return progress(p);
                                 });
-    if (auto saved = save_trace_asc(capture, "flash-erase", trace_dir_); !saved.path.empty())
+    report.capture_path = live_trace.path;
+    if (auto finished = capture.finish_live_asc(); finished)
     {
-        report.capture_path = saved.path;
-        log(Severity::Info, "CAN trace of this erase saved to " + saved.path);
+        log(Severity::Info, "CAN trace of this erase saved to " + live_trace.path);
+    }
+    else
+    {
+        log(Severity::Warning, "live erase trace reported a write error: " + finished.error());
     }
     return report;
 }
@@ -450,6 +512,17 @@ mx5::WriteReport Mx5Session::write_rom_via_sbl(const std::vector<uint8_t>& image
     // Capture the whole exchange — a flash is thousands of frames and the trace is
     // the only record of where the bytes went if it fails or needs bench triage.
     CapturingChannel capture(*channel_);
+    const TraceSave live_trace = start_live_trace_asc(capture, "flash-sbl", trace_dir_);
+    if (live_trace.path.empty())
+    {
+        report.error = "refusing a destructive write because a durable CAN trace could not be opened: " +
+                       live_trace.error;
+        log(Severity::Error, report.error);
+        return report;
+    }
+    report.capture_path = live_trace.path;
+    log(Severity::Info, "live CAN trace: " + live_trace.path);
+
     mx5::Mx5Writer writer(capture, model_->isotp);
     report = writer.write_via_sbl(image, sbl,
                                   [&](const mx5::WriteProgress& wp)
@@ -466,15 +539,15 @@ mx5::WriteReport Mx5Session::write_rom_via_sbl(const std::vector<uint8_t>& image
                                   },
                                   start);
 
-    if (auto saved = save_trace_asc(capture, "flash-sbl", trace_dir_); !saved.path.empty())
+    report.capture_path = live_trace.path;
+    if (auto finished = capture.finish_live_asc(); finished)
     {
-        report.capture_path = saved.path;
         log(Severity::Info,
-            "CAN trace of this write saved to " + saved.path + " (" + std::to_string(capture.size()) + " frames)");
+            "CAN trace of this write saved to " + live_trace.path + " (" + std::to_string(capture.size()) + " frames)");
     }
     else
     {
-        log(Severity::Warning, "could not save the CAN trace: " + saved.error);
+        log(Severity::Warning, "live CAN trace reported a write error: " + finished.error());
     }
 
     if (report.ok && report.needs_power_cycle)
@@ -498,6 +571,36 @@ mx5::WriteReport Mx5Session::write_rom_via_sbl(const std::vector<uint8_t>& image
     return report;
 }
 
+mx5::PostMortem Mx5Session::post_mortem(const std::vector<uint8_t>& image)
+{
+    mx5::PostMortem pm;
+    if (!connected())
+    {
+        pm.error = "not connected";
+        return pm;
+    }
+    const std::vector<uint8_t> sbl = mx5::embedded_sbl();
+    if (sbl.empty())
+    {
+        pm.error = "no write-SBL was embedded at build (assets/mx5/nc_sbl.bin missing)";
+        log(Severity::Error, pm.error);
+        return pm;
+    }
+    log(Severity::Info, "post-mortem: asking the PCM what the loader recorded (no flash is touched)");
+
+    CapturingChannel capture(*channel_);
+    mx5::Mx5Writer writer(capture, model_->isotp);
+    pm = writer.post_mortem(image, sbl);
+    if (auto saved = save_trace_asc(capture, "flash-postmortem", trace_dir_); !saved.path.empty())
+    {
+        pm.capture_path = saved.path;
+        log(Severity::Info, "CAN trace of the post-mortem saved to " + saved.path);
+    }
+    log(pm.ok ? Severity::Info : Severity::Warning, "post-mortem: " + std::string(mx5::ecu_state_name(pm.state)) +
+                                                        (pm.error.empty() ? "" : " — " + pm.error));
+    return pm;
+}
+
 Result<void> Mx5Session::ecu_reset()
 {
     if (!connected())
@@ -505,15 +608,46 @@ Result<void> Mx5Session::ecu_reset()
         return Result<void>::error("not connected");
     }
     cansdk::IsoTpTransport tp(*channel_, model_->isotp);
-    cansdk::UdsClient uds(tp);
     // 11 01 hard reset (the post-flash finalize romdrop/nc-flash send). The ECU
-    // commonly resets before it can reply, so a missing/timed-out response is the
-    // expected success case, not a failure.
-    if (auto r = uds.request(0x11, {0x01}); !r)
+    // commonly resets before it can reply. Split send from receive so ONLY a
+    // no-response after a successful send is accepted; a send failure, NRC, or
+    // malformed response must not be relabelled as a successful reset.
+    if (auto sent = tp.send({0x11, 0x01}); !sent)
     {
-        log(Severity::Info, "ECU reset (11 01): no reply — the ECU is resetting");
-        return {};
+        const std::string error = "ECU reset request was not sent: " + sent.error();
+        log(Severity::Error, error);
+        return Result<void>::error(error);
     }
+
+    auto reply = tp.recv(model_->isotp.total_timeout_ms);
+    if (!reply)
+    {
+        const std::string& why = reply.error();
+        if (why.find("timeout") != std::string::npos || why.find("no response") != std::string::npos)
+        {
+            log(Severity::Info, "ECU reset (11 01) was sent; no reply — the ECU is resetting");
+            return {};
+        }
+        const std::string error = "ECU reset was sent, but receiving its response failed: " + why;
+        log(Severity::Error, error);
+        return Result<void>::error(error);
+    }
+    if (reply->size() >= 3 && (*reply)[0] == 0x7F)
+    {
+        char code[8];
+        std::snprintf(code, sizeof(code), "0x%02X", (*reply)[2]);
+        const std::string error = std::string("ECU rejected reset with NRC ") + code + " (" +
+                                  cansdk::nrc_to_string((*reply)[2]) + ")";
+        log(Severity::Error, error);
+        return Result<void>::error(error);
+    }
+    if (reply->size() < 2 || (*reply)[0] != 0x51 || (*reply)[1] != 0x01)
+    {
+        const std::string error = "ECU returned a malformed/unexpected response to reset";
+        log(Severity::Error, error);
+        return Result<void>::error(error);
+    }
+
     log(Severity::Info, "ECU reset (11 01) acknowledged");
     return {};
 }

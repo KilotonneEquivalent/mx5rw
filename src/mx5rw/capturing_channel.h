@@ -20,6 +20,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -75,6 +76,20 @@ public:
     /// Write the capture as a Vector `.asc` trace.
     [[nodiscard]] Result<void> save_asc(const std::string& path) const;
 
+    /// Start a write-through `.asc` trace. Every subsequently captured record
+    /// is appended and flushed before the transport continues, so a Ctrl-C or
+    /// a wedged adapter cannot discard the only evidence from a destructive
+    /// operation. Existing in-memory records are written first.
+    [[nodiscard]] Result<void> start_live_asc(const std::string& path);
+
+    /// Flush and close a write-through trace. `live_path()` remains available
+    /// after closing so callers can put it in their operation report.
+    [[nodiscard]] Result<void> finish_live_asc();
+    [[nodiscard]] const std::string& live_path() const
+    {
+        return live_path_;
+    }
+
 private:
     void record(bool tx, const CanFrame& frame);
 
@@ -82,6 +97,10 @@ private:
     std::vector<Record> records_;
     std::chrono::steady_clock::time_point start_;
     bool started_ = false;
+    std::ofstream live_file_;
+    std::string live_path_;
+    std::string live_error_;
+    uint32_t hw_rx_id_ = 0; ///< response id paired by the latest native ISO-TP send
 };
 
 } // namespace canmatik::mx5studio

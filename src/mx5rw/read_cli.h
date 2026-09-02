@@ -1,6 +1,6 @@
 #pragma once
 
-// The online read for mx5read, implemented in attack.cpp (Windows/J2534). Returns
+// The online `mx5rw read` command (Windows/J2534). Returns
 // a process exit code: 0 = success, 3 = ECU lockout hit (power-cycle and retry),
 // other non-zero = not found / error.
 

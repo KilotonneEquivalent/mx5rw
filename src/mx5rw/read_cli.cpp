@@ -14,7 +14,9 @@
 #include <thread>
 #include <vector>
 
+#include "mx5/mx5_rom.h"
 #include "mx5/nc_keygen.h"
+#include "mx5rw/cli_log.h"
 
 #ifdef _WIN32
 #include "cansdk/channel.h"
@@ -60,7 +62,7 @@ std::unique_ptr<IDeviceProvider> make_provider(std::string& note)
     if (host.empty())
     {
         note = "J2534 bridge unavailable: canmatik-j2534-host32.exe not found (build the 32-bit tree or put it "
-               "beside this exe). Or run the 32-bit mx5read, which loads the DLL in-process.";
+               "beside this exe). Or run the 32-bit mx5rw, which loads the DLL in-process.";
         return nullptr;
     }
     note = "J2534 (bridged through " + host + ")";
@@ -152,7 +154,7 @@ EcuConn open_ecu(int device_idx)
     EcuConn c;
     std::string note;
     c.provider = make_provider(note);
-    std::printf("backend: %s\n", note.c_str());
+    say("backend: %s\n", note.c_str());
     if (!c.provider)
     {
         return c;
@@ -160,21 +162,22 @@ EcuConn open_ecu(int device_idx)
     auto devices = c.provider->enumerate();
     if (devices.empty())
     {
-        std::printf("no J2534 adapter found. Plug one in / install its driver.\n");
+        say("no J2534 adapter found. Plug one in / install its driver.\n");
         return c;
     }
-    std::printf("adapters:\n");
+    say("adapters:\n");
     for (size_t i = 0; i < devices.size(); ++i)
     {
-        std::printf("  [%zu] %s\n", i, devices[i].name.c_str());
+        say("  [%zu] %s\n", i, devices[i].name.c_str());
     }
     if (device_idx < 0) // interactive: ask which one
     {
-        std::printf("select adapter number [0]: ");
-        std::fflush(stdout);
+        say("select adapter number [0]: ");
+        say_flush();
         std::string line;
         if (std::getline(std::cin, line))
         {
+            log_only("(answer: \"%s\")", line.c_str());
             const auto p = line.find_first_not_of(" \t\r\n");
             if (p == std::string::npos)
             {
@@ -199,22 +202,22 @@ EcuConn open_ecu(int device_idx)
     }
     if (device_idx < 0 || device_idx >= static_cast<int>(devices.size()))
     {
-        std::printf("no adapter [%d]\n", device_idx);
+        say("no adapter [%d]\n", device_idx);
         return c;
     }
     try
     {
-        std::printf("connecting: %s\n", devices[static_cast<size_t>(device_idx)].name.c_str());
+        say("connecting: %s\n", devices[static_cast<size_t>(device_idx)].name.c_str());
         c.channel = c.provider->connect(devices[static_cast<size_t>(device_idx)]);
         c.channel->open(500000, BusProtocol::ISO15765);
     }
     catch (const std::exception& e)
     {
-        std::printf("connect failed: %s\n", e.what());
+        say("connect failed: %s\n", e.what());
         c.channel.reset();
         return c;
     }
-    std::printf("connected.\n");
+    say("connected.\n");
     return c;
 }
 
@@ -225,21 +228,21 @@ bool present_and_session(cansdk::IsoTpTransport& tp, int session)
     std::string err;
     if (auto r = req(tp, {0x3E, 0x01}, err); r.empty())
     {
-        std::printf("tester present (3E 01): no response (%s). Is the ignition on, engine off?\n", err.c_str());
+        say("tester present (3E 01): no response (%s). Is the ignition on, engine off?\n", err.c_str());
         return false;
     }
     else
     {
-        std::printf("3E 01 -> %s\n", hx(r).c_str());
+        say("3E 01 -> %s\n", hx(r).c_str());
     }
     if (session >= 0)
     {
         auto r = req(tp, {0x10, static_cast<uint8_t>(session)}, err);
-        std::printf("10 %02X -> %s\n", session, r.empty() ? ("(no response: " + err + ")").c_str() : hx(r).c_str());
+        say("10 %02X -> %s\n", session, r.empty() ? ("(no response: " + err + ")").c_str() : hx(r).c_str());
         if (r.size() >= 1 && r[0] == 0x7F)
         {
             const uint8_t nrc = r.size() > 2 ? r[2] : 0;
-            std::printf("session refused (7F 10 %02X %s) — trying to continue anyway.\n", nrc, nrc_name(nrc));
+            say("session refused (7F 10 %02X %s) — trying to continue anyway.\n", nrc, nrc_name(nrc));
         }
     }
     return true;
@@ -264,7 +267,7 @@ Try try_salt(cansdk::IsoTpTransport& tp, const std::string& salt, const nckey::P
     auto sr = req(tp, {0x27, 0x01}, err);
     if (sr.size() < 5 || sr[0] != 0x67)
     {
-        std::printf("%s seed request 27 01 failed: %s — re-entering session.\n", tag,
+        say("%s seed request 27 01 failed: %s — re-entering session.\n", tag,
                     sr.empty() ? err.c_str() : hx(sr).c_str());
         if (re_enter_session >= 0)
         {
@@ -273,7 +276,7 @@ Try try_salt(cansdk::IsoTpTransport& tp, const std::string& salt, const nckey::P
         sr = req(tp, {0x27, 0x01}, err);
         if (sr.size() < 5 || sr[0] != 0x67)
         {
-            std::printf("    still no seed.\n");
+            say("    still no seed.\n");
             return Try::NoSeed;
         }
     }
@@ -291,18 +294,18 @@ Try try_salt(cansdk::IsoTpTransport& tp, const std::string& salt, const nckey::P
 
     if (kr.size() >= 2 && kr[0] == 0x67 && kr[1] == 0x02)
     {
-        std::printf("%s salt \"%s\"  seed %s  key %s  -> *** ACCEPTED (67 02) ***\n", tag, salt.c_str(), seedhex,
+        say("%s salt \"%s\"  seed %s  key %s  -> *** ACCEPTED (67 02) ***\n", tag, salt.c_str(), seedhex,
                     keyhex);
         return Try::Accepted;
     }
     if (kr.size() >= 3 && kr[0] == 0x7F && kr[1] == 0x27)
     {
         const uint8_t nrc = kr[2];
-        std::printf("%s salt \"%s\"  seed %s  key %s  -> WRONG (7F 27 %02X %s)\n", tag, salt.c_str(), seedhex, keyhex,
+        say("%s salt \"%s\"  seed %s  key %s  -> WRONG (7F 27 %02X %s)\n", tag, salt.c_str(), seedhex, keyhex,
                     nrc, nrc_name(nrc));
         return (nrc == 0x36 || nrc == 0x37) ? Try::Lockout : Try::Wrong;
     }
-    std::printf("%s salt \"%s\"  seed %s  key %s  -> unexpected: %s\n", tag, salt.c_str(), seedhex, keyhex,
+    say("%s salt \"%s\"  seed %s  key %s  -> unexpected: %s\n", tag, salt.c_str(), seedhex, keyhex,
                 kr.empty() ? err.c_str() : hx(kr).c_str());
     return Try::Wrong;
 }
@@ -322,6 +325,7 @@ std::vector<uint8_t> read_whole_rom(cansdk::IsoTpTransport& tp)
     constexpr uint32_t kRomSize = 0x100000; // NC ROM = 1 MiB
     constexpr uint16_t kBlock = 0x400;      // ECU's max ReadMemoryByAddress length
 
+    std::string last_reply; // what the ECU said to the block that failed (diagnosis)
     auto read_block = [&](uint32_t addr, uint16_t len, std::vector<uint8_t>& data) -> bool {
         const std::vector<uint8_t> pdu = {
             0x23,
@@ -342,6 +346,7 @@ std::vector<uint8_t> read_whole_rom(cansdk::IsoTpTransport& tp)
             }
             if (r.empty() || r[0] != 0x63)
             {
+                last_reply = r.empty() ? (err.empty() ? "no reply" : err) : hx(r);
                 return false;
             }
             data.assign(r.begin() + 1, r.end());
@@ -370,7 +375,17 @@ std::vector<uint8_t> read_whole_rom(cansdk::IsoTpTransport& tp)
         }
         if (!got)
         {
-            std::printf("\n  read failed at 0x%05X after 8 attempts — the ROM was not fully downloaded.\n", addr);
+            say("\n  read failed at 0x%05X after 8 attempts — the ROM was not fully downloaded.\n", addr);
+            say("  last reply to 23: %s\n", last_reply.c_str());
+            if (addr == 0 && last_reply.rfind("7F 23", 0) == 0)
+            {
+                // Session and security were accepted but the very first block
+                // read is refused: that is the boot ROM, which has no service 23.
+                // The application firmware is missing (blank/partial flash) or
+                // the PCM is being held in the loader. Nothing to read here.
+                say("  the BOOT ROM is answering (session + security OK, ReadMemoryByAddress refused):\n"
+                            "  the application firmware is not running — the flash is blank/partial. Reflash it.\n");
+            }
             return {};
         }
         rom.insert(rom.end(), data.begin(), data.end());
@@ -378,15 +393,106 @@ std::vector<uint8_t> read_whole_rom(cansdk::IsoTpTransport& tp)
         if (pct != last_pct)
         {
             last_pct = pct;
-            std::printf("\r  reading ROM: %3d%%  (%u / %u bytes)", pct, static_cast<unsigned>(rom.size()),
+            say("\r  reading ROM: %3d%%  (%u / %u bytes)", pct, static_cast<unsigned>(rom.size()),
                         static_cast<unsigned>(kRomSize));
             std::fflush(stdout);
         }
     }
-    std::printf("\n");
+    say("\n");
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     const double kbps = secs > 0.0 ? (static_cast<double>(rom.size()) / 1024.0) / secs : 0.0;
-    std::printf("  read %zu bytes in %.1f s (%.1f KB/s)\n", rom.size(), secs, kbps);
+    say("  read %zu bytes in %.1f s (%.1f KB/s)\n", rom.size(), secs, kbps);
+
+    // A dump is not trustworthy on its own. Service 23 answers with data and
+    // NOTHING else — no address echo — so a response that arrives one message
+    // late is indistinguishable from the block we asked for, and on the bench
+    // (2026-09-02) that happens: single 1 KB blocks come back holding the
+    // PREVIOUS block's bytes. The ROM's own checksum table (0xFF650) is the
+    // end-to-end check the ECU itself uses, so verify against it here and
+    // re-read whatever it condemns.
+    //
+    // Re-reads are free of risk (reads are idempotent) but not of time, so the
+    // suspects go first: inside a failing range, a block holding exactly the
+    // preceding block's bytes is the stale-response signature. Only if that does
+    // not settle the range is the whole range read again.
+    for (int pass = 0; pass <= 2; ++pass)
+    {
+        const auto entries = canmatik::mx5::checksum_entries(rom);
+        std::vector<canmatik::mx5::ChecksumEntry> bad;
+        for (const auto& e : entries)
+        {
+            if (!e.ok())
+            {
+                bad.push_back(e);
+            }
+        }
+        if (bad.empty())
+        {
+            say(pass == 0 ? "  checksum table: all %zu ranges OK — the dump is internally consistent\n"
+                          : "  checksum table: all %zu ranges OK after re-reading\n",
+                entries.size());
+            break;
+        }
+        if (entries.empty())
+        {
+            say("  checksum table: not found at 0x%05X — dump not verified\n",
+                static_cast<unsigned>(canmatik::mx5::kNcChecksumTableBegin));
+            break;
+        }
+        if (pass == 2)
+        {
+            say("  checksum table: %zu range(s) still do not add up after two re-read passes.\n"
+                "  Either the flash really holds these bytes (a bad write) or the ROM was never\n"
+                "  checksum-corrected. Compare against the image you wrote before trusting this dump.\n",
+                bad.size());
+            break;
+        }
+
+        // Which blocks to fetch again.
+        std::vector<uint32_t> again;
+        for (const auto& e : bad)
+        {
+            const uint32_t first = e.start / blk * blk;
+            const uint32_t last = e.end / blk * blk;
+            for (uint32_t a = first; a <= last && a < kRomSize; a += blk)
+            {
+                const bool stale_shaped =
+                    a >= blk && std::equal(rom.begin() + a, rom.begin() + a + blk, rom.begin() + a - blk);
+                if (pass == 1 || stale_shaped)
+                {
+                    again.push_back(a);
+                }
+            }
+        }
+        if (again.empty())
+        {
+            continue; // nothing suspect in pass 0 — pass 1 re-reads the range wholesale
+        }
+        say("  %zu checksum range(s) do not add up; re-reading %zu block(s)%s\n", bad.size(), again.size(),
+            pass == 0 ? " that hold the preceding block's bytes" : "");
+
+        for (const uint32_t a : again)
+        {
+            std::vector<uint8_t> data;
+            bool got = read_block(a, blk, data);
+            for (int attempt = 1; !got && attempt < 8; ++attempt)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(std::min(200 * attempt, 1000)));
+                data.clear();
+                got = read_block(a, blk, data);
+            }
+            if (!got)
+            {
+                say("  re-read of 0x%05X failed: %s\n", a, last_reply.c_str());
+                continue;
+            }
+            if (!std::equal(data.begin(), data.end(), rom.begin() + a))
+            {
+                say("  0x%05X: re-read differs from the first read — the first one was stale\n", a);
+                std::copy(data.begin(), data.end(), rom.begin() + a);
+            }
+        }
+    }
     return rom;
 }
 
@@ -416,6 +522,19 @@ std::string default_outfile()
 int cmd_read(int argc, char** argv)
 {
     // args: [outfile] [--device N] [--key SECRET] [--session HH|none]
+    for (int i = 1; i < argc; ++i)
+    {
+        if (std::string(argv[i]) == "--help" || std::string(argv[i]) == "-h")
+        {
+            say("usage: mx5rw read [outfile] [--device N] [--key SECRET] [--session HH|none]\n"
+                "  outfile        where the ROM goes (default mx5-rom-<stamp>.bin)\n"
+                "  --device N     adapter index (default: ask)\n"
+                "  --key SECRET   try only this SecurityAccess salt instead of the known ones\n"
+                "  --session HH   diagnostic session to enter first (default 85; 'none' skips it)\n"
+                "Everything printed is also written to mx5rw-read-<stamp>.log.\n");
+            return 2;
+        }
+    }
     std::string outfile;
     // argv[1], when present and not an option, is the output filename.
     int argstart = 1;
@@ -469,10 +588,10 @@ int cmd_read(int argc, char** argv)
         return 1;
     }
 
-    std::printf("\nchecking %zu known key(s): ", salts.size());
+    say("\nchecking %zu known key(s): ", salts.size());
     for (size_t i = 0; i < salts.size(); ++i)
     {
-        std::printf("\"%s\"%s", salts[i].c_str(), i + 1 < salts.size() ? ", " : "\n");
+        say("\"%s\"%s", salts[i].c_str(), i + 1 < salts.size() ? ", " : "\n");
     }
 
     std::string unlocked_salt;
@@ -488,13 +607,13 @@ int cmd_read(int argc, char** argv)
         }
         if (t == Try::Lockout)
         {
-            std::printf("\nLOCKOUT — the ECU is refusing further attempts. Power-cycle it (ignition off->on),\n"
-                        "then run mx5read again.\n");
+            say("\nLOCKOUT — the ECU is refusing further attempts. Power-cycle it (ignition off->on),\n"
+                        "then run mx5rw read again.\n");
             return 3;
         }
         if (t == Try::NoSeed)
         {
-            std::printf("\nCould not obtain a seed — aborting.\n");
+            say("\nCould not obtain a seed — aborting.\n");
             return 1;
         }
     }
@@ -504,11 +623,11 @@ int cmd_read(int argc, char** argv)
         const bool custom = !(salts.size() == 2 && salts[0] == "MazdA" && salts[1] == "EpSMZ");
         if (custom)
         {
-            std::printf("\nThe supplied --key secret did not unlock this ECU.\n");
+            say("\nThe supplied --key secret did not unlock this ECU.\n");
         }
         else
         {
-            std::printf("\nNeither known salt unlocked this ECU — its secret is neither the stock \"MazdA\" nor\n"
+            say("\nNeither known salt unlocked this ECU — its secret is neither the stock \"MazdA\" nor\n"
                         "the MazdaEdit/Epifan \"EpSMZ\". If you know the secret it was re-locked with, pass it\n"
                         "with --key SECRET.\n");
         }
@@ -516,14 +635,14 @@ int cmd_read(int argc, char** argv)
     }
 
     const bool epifan = (unlocked_salt == "EpSMZ");
-    std::printf("\n*** UNLOCKED with \"%s\" (%s) ***\n", unlocked_salt.c_str(),
+    say("\n*** UNLOCKED with \"%s\" (%s) ***\n", unlocked_salt.c_str(),
                 epifan ? "MazdaEdit/Epifan-locked ECU" : "stock Mazda key");
 
     if (outfile.empty())
     {
         outfile = default_outfile();
     }
-    std::printf("downloading ROM to %s ...\n", outfile.c_str());
+    say("downloading ROM to %s ...\n", outfile.c_str());
 
     std::vector<uint8_t> rom = read_whole_rom(tp);
     if (rom.empty())
@@ -534,7 +653,7 @@ int cmd_read(int argc, char** argv)
     std::ofstream out(outfile, std::ios::binary);
     if (!out)
     {
-        std::printf("cannot open %s for writing.\n", outfile.c_str());
+        say("cannot open %s for writing.\n", outfile.c_str());
         return 1;
     }
     out.write(reinterpret_cast<const char*>(rom.data()), static_cast<std::streamsize>(rom.size()));
@@ -542,9 +661,9 @@ int cmd_read(int argc, char** argv)
 
     std::error_code ec;
     const auto abs = std::filesystem::absolute(outfile, ec);
-    std::printf("\nDone. %zu bytes saved to %s\n", rom.size(),
+    say("\nDone. %zu bytes saved to %s\n", rom.size(),
                 ec ? outfile.c_str() : abs.string().c_str());
-    std::printf("(unlock salt: \"%s\"%s)\n", unlocked_salt.c_str(),
+    say("(unlock salt: \"%s\"%s)\n", unlocked_salt.c_str(),
                 epifan ? " — keep this; your ECU is MazdaEdit/Epifan-locked" : "");
     return 0;
 }
@@ -554,7 +673,7 @@ int cmd_read(int argc, char** argv)
 
 int cmd_read(int, char**)
 {
-    std::printf("reading needs a J2534 adapter and is Windows-only in this build.\n");
+    say("reading needs a J2534 adapter and is Windows-only in this build.\n");
     return 2;
 }
 

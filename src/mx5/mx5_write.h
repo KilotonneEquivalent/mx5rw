@@ -41,6 +41,7 @@
 #include "cansdk/isotp.h"
 #include "mx5/mx5_sdk.h"
 #include "mx5/mx5_plan.h"
+#include "mx5/mx5_postmortem.h"
 #include "mx5/mx5_rom.h"
 
 namespace canmatik::mx5
@@ -55,7 +56,8 @@ enum class WriteStage
     FlashCounter, ///< B1 00 B2 00 — still harmless.
     Prepare,      ///< 34 — the ECU is now expecting a program stream.
     BootBlock,    ///< uploading the RAM loader.
-    Program,      ///< ⚠ flash is being erased and rewritten from here on.
+    Erase,        ///< ⚠ the final loader frame is erasing flash; do not interrupt.
+    Program,      ///< ⚠ erased flash is being rewritten.
     Finalise,     ///< 37.
     Verify,       ///< reading back what we wrote.
     Done,
@@ -97,14 +99,24 @@ struct WriteReport
     /// Where the CAN trace of this write was saved, when capturing. The one
     /// artifact that makes a failed write debuggable — always keep it.
     std::string capture_path;
+    /// Sequenced-loader path only: how many `36` blocks had to be sent again
+    /// because the loader reported it had programmed nothing — it echoed the
+    /// PREVIOUS block's sequence counter (a replay) or rejected the block's
+    /// checksum (a stale payload under a fresh counter). Every one is also listed
+    /// in `notes`. Zero on a clean bus; any other value is worth a look at the
+    /// adapter.
+    std::size_t resent_blocks = 0;
+    /// Human-readable events the caller should log (one per resend, etc.).
+    std::vector<std::string> notes;
 };
 
 class Mx5Writer
 {
 public:
     /// Return false from the progress callback to abort. Aborting during
-    /// `Program` still leaves the ECU partially written — the callback is a
-    /// request to stop, not an undo.
+    /// `Erase` or `Program` still leaves the ECU incomplete — the callback is a
+    /// request to stop, not an undo. A callback emitted immediately before the
+    /// first `Erase` request is the last safe cancellation point.
     using Progress = std::function<bool(const WriteProgress&)>;
 
     explicit Mx5Writer(IChannel& channel, cansdk::IsoTpConfig cfg = {0x7E0, 0x7E8});
@@ -122,17 +134,28 @@ public:
     [[nodiscard]] Result<void> request_download();
 
     /// `36` + up to `block` bytes, repeated over `[data, data+size)`.
+    ///
+    /// `sequenced` selects the wire format of OUR loader's data stream
+    /// (`sbl_speaks_seq()`): `36 <bsc> <sum32> <data>` answered by `76 <bsc>`,
+    /// first block bsc 1, `sum32` the 32-bit sum of the block's big-endian words.
+    /// A `76` echoing the PREVIOUS counter means the loader saw a replayed block;
+    /// a `7F 36 74 <sum>` means the data under this counter is not this block's.
+    /// Either way it programmed nothing, so the block is sent again (bounded,
+    /// counted in `resent_blocks_`/`notes_`). The boot ROM and the stock Denso
+    /// loader take the raw `36 <data>` form and must be driven with `false` —
+    /// there a block is NEVER resent (GitHub #12).
     [[nodiscard]] Result<void> transfer(const uint8_t* data, std::size_t size, WriteStage stage,
                                         std::size_t progress_base, std::size_t progress_total,
-                                        const Progress& progress);
+                                        const Progress& progress, bool sequenced = false);
 
-    /// Bring the ECU up (session + security) and upload `sbl` into on-chip RAM
-    /// at 0xFFFF8000 as the boot block, leaving it running — then stop. No
-    /// calibration transfer, no `37`. This is the shared front half of both a
-    /// write and an SBL-driven read (mx5_readfast): the PCM copies exactly
-    /// `kBootBlockSize` (0x1800) bytes to RAM and jumps to offset 0, so `sbl` is
-    /// padded to that size (and rejected if larger). Non-destructive on its own —
-    /// nothing is erased until the running loader is told to.
+    /// Bring the ECU up (session + security) and upload a caller-supplied loader
+    /// into RAM at 0xFFFF8000, leaving it running without sending calibration or
+    /// `37`. The PCM copies exactly `kBootBlockSize` (0x1800) bytes and jumps to
+    /// offset 0, so `sbl` is padded to that size (and rejected if larger).
+    ///
+    /// This low-level entry point is intended for a separately validated
+    /// read-only loader. It rejects the embedded write-SBL because that loader
+    /// starts erasing on the final upload frame; use `write_via_sbl()` for it.
     [[nodiscard]] Result<void> upload_loader(const std::vector<uint8_t>& sbl, const Progress& progress = {});
 
     /// `37`.
@@ -228,13 +251,31 @@ public:
     [[nodiscard]] WriteReport erase_block(const std::vector<uint8_t>& image, const std::vector<uint8_t>& sbl,
                                           uint32_t block, Progress progress = {});
 
+    /// **After a failed SBL write, before anyone touches the power:** find out what
+    /// the loader recorded (mx5_postmortem.h). Non-destructive — nothing here
+    /// erases or programs.
+    ///
+    /// Probes first: `22 0A` answered `62` means our loader is parked after a
+    /// failure and serves its own record directly; `7F 22 xx` from it means it is
+    /// still streaming (it did not fail — the host gave up first); a `7E` to
+    /// TesterPresent means the boot ROM is back (the loader watchdog-reset or
+    /// crashed), in which case the loader is re-uploaded in post-mortem mode (3)
+    /// to read the previous run's record out of RAM, then `37` hands the PCM back
+    /// to the boot ROM. Silence means hung/dead: nothing more can be learned
+    /// without a power cycle, which erases the record — the report says so.
+    ///
+    /// `image` supplies the boot-block marker only; `sbl` must be our loader (it
+    /// needs the mode parameter).
+    [[nodiscard]] PostMortem post_mortem(const std::vector<uint8_t>& image, const std::vector<uint8_t>& sbl);
+
     [[nodiscard]] cansdk::IsoTpConfig& config()
     {
         return cfg_;
     }
 
-    /// Bytes per `36` frame. 0x400 is what romdrop uses and what the loader
-    /// expects; exposed for tests, not for tuning.
+    /// Bytes per `36` frame. SBL workflows require exactly 0x400; the setter is
+    /// retained only so tests can verify that invalid framing is rejected before
+    /// any ECU traffic.
     [[nodiscard]] std::size_t block_size() const
     {
         return block_size_;
@@ -246,10 +287,16 @@ public:
 
 private:
     [[nodiscard]] Result<void> bring_up();
+    /// Reset the per-write event log (`resent_blocks_`, `notes_`) at the start of
+    /// a workflow; `finish_report` copies it into the report on every exit path.
+    void begin_events();
+    void finish_report(WriteReport& report) const;
 
     IChannel& channel_;
     cansdk::IsoTpConfig cfg_;
     std::size_t block_size_ = 0x400;
+    std::size_t resent_blocks_ = 0;
+    std::vector<std::string> notes_;
 };
 
 /// The embedded write-SBL blob (assets/mx5/nc_sbl.bin — our clean-room loader,
@@ -273,8 +320,17 @@ private:
 /// Patch our loader's differential-flash parameter (found by its 'NCSB' magic).
 /// Returns false when the blob carries no parameter block — a stock Denso loader,
 /// or a build without one — in which case it must be flashed from kMinFlashStart.
-/// `mode` is 0 for a normal erase+program run and 1 for a no-erase probe.
+/// `mode` is 0 for a normal erase+program run, 1 for a no-erase probe, 2 for an
+/// erase-only run and 3 (`kSblModePostMortem`) to serve the black box and touch
+/// no flash at all.
 [[nodiscard]] bool patch_sbl_start(std::vector<uint8_t>& sbl, uint32_t start, uint32_t mode = 0);
+
+/// True when the loader's parameter block carries the 'SEQ2' word after the mode:
+/// its TransferData is `36 <bsc> <sum32> <data>` / `76 <bsc>` (see
+/// firmware/nc_sbl/sbl.c, SBL_PROTO_SEQ), which lets the host detect a replayed
+/// or stale block and re-send it. Older blobs, the stock Denso loader and the
+/// boot ROM take the raw stream.
+[[nodiscard]] bool sbl_speaks_seq(const std::vector<uint8_t>& sbl);
 
 /// The flash's program granularity: 128 bytes, 128-aligned (FLASH_UNIT in
 /// firmware/nc_sbl/flash.h). The smallest thing that can be programmed at all —

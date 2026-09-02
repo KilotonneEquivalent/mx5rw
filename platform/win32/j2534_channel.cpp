@@ -499,10 +499,25 @@ Result<void> J2534Channel::sendHwIsoTp(uint32_t tx_id, uint32_t rx_id, const std
 Result<std::vector<uint8_t>> J2534Channel::recvHwIsoTp(uint32_t timeout_ms) {
     if (!open_) return Result<std::vector<uint8_t>>::error("channel not open");
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
-    do {
+    bool first_read = true;
+    for (;;) {
+        const auto now = std::chrono::steady_clock::now();
+        if (!first_read && now >= deadline) break;
+
+        // Pass only the time that is still left.  Reusing `timeout_ms` here made
+        // every discarded J2534 indication/TX echo start a fresh 60-second DLL
+        // wait, so the caller's advertised deadline was not actually a deadline.
+        // Keep one zero-time read for callers asking for a non-blocking poll.
+        unsigned long remaining_ms = 0;
+        if (timeout_ms != 0) {
+            const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+            remaining_ms = static_cast<unsigned long>(remaining > 0 ? remaining : 1);
+        }
+        first_read = false;
+
         j2534::PASSTHRU_MSG msg{};
         unsigned long num = 1;
-        long ret = dll_.PassThruReadMsgs(channel_id_, &msg, &num, timeout_ms);
+        long ret = dll_.PassThruReadMsgs(channel_id_, &msg, &num, remaining_ms);
         if (ret == j2534::STATUS_NOERROR && num > 0) {
             if (msg.RxStatus & j2534::RX_MSG_TX_DONE) continue;              // our TX echo
             if (msg.RxStatus & j2534::RX_MSG_ISO15765_FIRST_FRAME) continue; // FF indication, not data
@@ -516,8 +531,16 @@ Result<std::vector<uint8_t>> J2534Channel::recvHwIsoTp(uint32_t timeout_ms) {
             if (msg.DataSize <= 4) continue; // just the CAN id, no payload
             return std::vector<uint8_t>(msg.Data + 4, msg.Data + msg.DataSize);
         }
-        // ERR_BUFFER_EMPTY / ERR_TIMEOUT / partial: keep waiting until the deadline.
-    } while (std::chrono::steady_clock::now() < deadline);
+        // Only the two specified no-data statuses are retryable. Collapsing a
+        // disconnected adapter or invalid channel into "timeout" made callers
+        // (notably ECU reset) report transport failures as success.
+        if (ret != j2534::STATUS_NOERROR && ret != j2534::ERR_BUFFER_EMPTY && ret != j2534::ERR_TIMEOUT) {
+            return Result<std::vector<uint8_t>>::error(
+                std::string("PassThruReadMsgs(ISO15765): ") + j2534::status_to_string(ret) + ": " +
+                get_last_error());
+        }
+        // ERR_BUFFER_EMPTY / ERR_TIMEOUT / empty success: keep waiting until the deadline.
+    }
     return Result<std::vector<uint8_t>>::error("ISO-TP read timeout");
 }
 
