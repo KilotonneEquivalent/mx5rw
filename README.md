@@ -31,15 +31,17 @@ executables need no runtime redistributable.
 
 Two binaries land in `build/Release`:
 
-- `mx5rw-gui.exe` — the GUI
-- `mx5rw.exe` — the CLI
+- `mx5rw.exe` — the GUI, the default tool
+- `mx5rw_cli.exe` — the optional terminal tool (`-DMX5RW_BUILD_CLI=OFF` to skip it)
 
 ## GUI
 
+English and Russian out of the box; a language is one `lang/*.lang` file, baked
+in at build time. The first run shows the licence, which must be accepted once.
+
 Pick an adapter, browse for a ROM, and use the buttons. The log pane shows every
 block written with its checksum; select and copy from it, or read the same text
-from `mx5rw.log` beside the executable. CAN traces are written next to it as
-`flash-*.asc`.
+from `mx5rw.log` beside the executable. CAN traces are written to `can_dumps\` next to it.
 
 Writing needs the confirmation checkbox ticked. "Read back and verify after
 writing" is on by default and compares the ECU against the image byte for byte.
@@ -47,12 +49,12 @@ writing" is on by default and compares the ECU against the image byte for byte.
 ## CLI
 
 ```
-mx5rw read [out.bin] [--device N] [--key SECRET]
-mx5rw write --image rom.bin [--diff current.bin] --write
-mx5rw write --image rom.bin --postmortem
-mx5rw show-key  --image rom.bin
-mx5rw set-key   --image rom.bin [--salt S | --lfsr H] --out new.bin
-mx5rw reset-key --image rom.bin --out new.bin
+mx5rw_cli read [out.bin] [--device N] [--key SECRET]
+mx5rw_cli write --image rom.bin [--diff current.bin] --write
+mx5rw_cli write --image rom.bin --postmortem
+mx5rw_cli show-key  --image rom.bin
+mx5rw_cli set-key   --image rom.bin [--salt S | --lfsr H] --out new.bin
+mx5rw_cli reset-key --image rom.bin --out new.bin
 ```
 
 `read` and `write` write a transcript to `mx5rw-<cmd>-<stamp>.log`.

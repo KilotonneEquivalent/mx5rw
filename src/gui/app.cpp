@@ -23,9 +23,16 @@
 
 #include "imgui.h"
 
+#include "gui/i18n.h"
 #include "mx5/mx5_security.h"
 #include "mx5/mx5_verify.h"
 #include "mx5/mx5_write.h"
+
+namespace canmatik::mx5::embedded
+{
+extern const unsigned char mx5_license[];
+extern const unsigned long mx5_license_size;
+} // namespace canmatik::mx5::embedded
 
 #if defined(_WIN64) || defined(__x86_64__)
 #include "platform/win32/bridged_j2534.h"
@@ -59,8 +66,8 @@ std::string exe_dir()
         w.resize(slash);
     }
     std::string out(w.size() * 2 + 1, '\0');
-    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, out.data(), static_cast<int>(out.size()), nullptr,
-                                      nullptr);
+    const int n =
+        WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, out.data(), static_cast<int>(out.size()), nullptr, nullptr);
     out.resize(n > 0 ? n - 1 : 0);
     return out;
 }
@@ -117,21 +124,17 @@ std::string friendly_stage(const std::string& stage)
         const char* text;
     };
     static const Map kMap[] = {
-        {WriteStage::Session, "Opening a programming session"},
-        {WriteStage::FlashCounter, "Reading the flash counter"},
-        {WriteStage::Prepare, "Requesting download"},
-        {WriteStage::BootBlock, "Uploading the loader"},
-        {WriteStage::Erase, "Erasing flash memory"},
-        {WriteStage::Program, "Writing flash memory"},
-        {WriteStage::Finalise, "Finishing up"},
-        {WriteStage::Verify, "Verifying"},
-        {WriteStage::Done, "Done"},
+        {WriteStage::Session, "stage.session"},   {WriteStage::FlashCounter, "stage.counter"},
+        {WriteStage::Prepare, "stage.prepare"},   {WriteStage::BootBlock, "stage.bootblock"},
+        {WriteStage::Erase, "stage.erase"},       {WriteStage::Program, "stage.program"},
+        {WriteStage::Finalise, "stage.finalise"}, {WriteStage::Verify, "stage.verify"},
+        {WriteStage::Done, "stage.done"},
     };
     for (const Map& m : kMap)
     {
         if (stage == stage_name(m.stage))
         {
-            return m.text;
+            return tr(m.text);
         }
     }
     return stage;
@@ -156,12 +159,12 @@ std::vector<uint8_t> salt_bytes(const char* text)
 
 } // namespace
 
-// Graphite and gunmetal, with Soul Red reserved for the one button that can
+// Light silver greys, with Soul Red reserved for the one button that can
 // destroy an ECU.
 void apply_theme()
 {
     ImGuiStyle& s = ImGui::GetStyle();
-    ImGui::StyleColorsDark();
+    ImGui::StyleColorsLight();
 
     s.WindowRounding = 2.0f;
     s.FrameRounding = 2.0f;
@@ -176,34 +179,34 @@ void apply_theme()
     s.ScrollbarSize = 14.0f;
 
     ImVec4* c = s.Colors;
-    c[ImGuiCol_WindowBg] = grey(36);
-    c[ImGuiCol_ChildBg] = grey(30);
-    c[ImGuiCol_PopupBg] = grey(30);
-    c[ImGuiCol_Border] = grey(64);
-    c[ImGuiCol_FrameBg] = grey(52);
-    c[ImGuiCol_FrameBgHovered] = grey(66);
-    c[ImGuiCol_FrameBgActive] = grey(78);
-    c[ImGuiCol_TitleBg] = grey(26);
-    c[ImGuiCol_TitleBgActive] = grey(32);
-    c[ImGuiCol_MenuBarBg] = grey(30);
-    c[ImGuiCol_ScrollbarBg] = grey(30);
-    c[ImGuiCol_ScrollbarGrab] = grey(72);
-    c[ImGuiCol_ScrollbarGrabHovered] = grey(90);
-    c[ImGuiCol_ScrollbarGrabActive] = grey(105);
-    c[ImGuiCol_CheckMark] = ImVec4(0.78f, 0.16f, 0.18f, 1.0f);
-    c[ImGuiCol_SliderGrab] = grey(120);
-    c[ImGuiCol_SliderGrabActive] = grey(150);
-    c[ImGuiCol_Button] = grey(62);
-    c[ImGuiCol_ButtonHovered] = grey(82);
-    c[ImGuiCol_ButtonActive] = grey(100);
-    c[ImGuiCol_Header] = grey(58);
-    c[ImGuiCol_HeaderHovered] = grey(74);
-    c[ImGuiCol_HeaderActive] = grey(88);
-    c[ImGuiCol_Separator] = grey(64);
-    c[ImGuiCol_Text] = grey(226);
-    c[ImGuiCol_TextDisabled] = grey(120);
-    c[ImGuiCol_PlotHistogram] = ImVec4(0.78f, 0.16f, 0.18f, 1.0f);
-    c[ImGuiCol_TextSelectedBg] = ImVec4(0.78f, 0.16f, 0.18f, 0.45f);
+    c[ImGuiCol_WindowBg] = grey(232);
+    c[ImGuiCol_ChildBg] = grey(240);
+    c[ImGuiCol_PopupBg] = grey(244);
+    c[ImGuiCol_Border] = grey(178);
+    c[ImGuiCol_FrameBg] = grey(250);
+    c[ImGuiCol_FrameBgHovered] = grey(238);
+    c[ImGuiCol_FrameBgActive] = grey(226);
+    c[ImGuiCol_TitleBg] = grey(214);
+    c[ImGuiCol_TitleBgActive] = grey(202);
+    c[ImGuiCol_MenuBarBg] = grey(224);
+    c[ImGuiCol_ScrollbarBg] = grey(236);
+    c[ImGuiCol_ScrollbarGrab] = grey(190);
+    c[ImGuiCol_ScrollbarGrabHovered] = grey(168);
+    c[ImGuiCol_ScrollbarGrabActive] = grey(148);
+    c[ImGuiCol_CheckMark] = ImVec4(0.68f, 0.09f, 0.11f, 1.0f);
+    c[ImGuiCol_SliderGrab] = grey(150);
+    c[ImGuiCol_SliderGrabActive] = grey(120);
+    c[ImGuiCol_Button] = grey(214);
+    c[ImGuiCol_ButtonHovered] = grey(198);
+    c[ImGuiCol_ButtonActive] = grey(182);
+    c[ImGuiCol_Header] = grey(214);
+    c[ImGuiCol_HeaderHovered] = grey(200);
+    c[ImGuiCol_HeaderActive] = grey(188);
+    c[ImGuiCol_Separator] = grey(178);
+    c[ImGuiCol_Text] = grey(28);
+    c[ImGuiCol_TextDisabled] = grey(128);
+    c[ImGuiCol_PlotHistogram] = ImVec4(0.68f, 0.09f, 0.11f, 1.0f);
+    c[ImGuiCol_TextSelectedBg] = ImVec4(0.68f, 0.09f, 0.11f, 0.30f);
 }
 
 App::App()
@@ -228,6 +231,7 @@ App::App()
     provider_ = std::make_unique<canmatik::J2534Provider>();
 #endif
     log_.line("backend: %s", provider_note_.c_str());
+    load_settings();
     refresh_devices();
 }
 
@@ -399,7 +403,7 @@ void App::do_validate()
     log_.line("validate: %zu range(s), %zu mismatch(es)%s", entries.size(), bad,
               bad == 0 ? " - the ECU would accept this image" : "");
     describe_rom();
-    set_status(bad == 0 ? "ROM valid" : "ROM has bad checksums");
+    set_status(tr(bad == 0 ? "status.rom.valid" : "status.rom.invalid"));
 }
 
 void App::do_fix_checksums()
@@ -528,14 +532,14 @@ void App::do_read()
                       }
                   });
 
-              set_status("Connecting");
+              set_status(tr("status.connecting"));
               if (auto r = session.connect(dev); !r)
               {
                   log_.line("connect failed: %s", r.error().c_str());
-                  set_status("Connect failed");
+                  set_status(tr("status.connect.failed"));
                   return;
               }
-              set_status("Reading ROM");
+              set_status(tr("status.reading"));
               auto rom = session.read_rom(
                   [this](const Progress& p)
                   {
@@ -547,7 +551,7 @@ void App::do_read()
               if (!rom)
               {
                   log_.line("read failed: %s", rom.error().c_str());
-                  set_status("Read failed");
+                  set_status(tr("status.read.failed"));
                   return;
               }
               std::ofstream f(out, std::ios::binary);
@@ -568,7 +572,7 @@ void App::do_read()
               }
               pending_ready_.store(true);
               set_progress(1.0);
-              set_status("Read complete");
+              set_status(tr("status.read.done"));
           });
 }
 
@@ -624,11 +628,11 @@ void App::do_write()
                       }
                   });
 
-              set_status("Connecting");
+              set_status(tr("status.connecting"));
               if (auto r = session.connect(dev); !r)
               {
                   log_.line("connect failed: %s", r.error().c_str());
-                  set_status("Connect failed");
+                  set_status(tr("status.connect.failed"));
                   return;
               }
 
@@ -647,7 +651,7 @@ void App::do_write()
               std::size_t blocks = 0;
               std::size_t last_done = 0;
 
-              set_status("Writing");
+              set_status(tr("status.writing"));
               auto report = session.write_rom_via_sbl(
                   image,
                   [&](const Progress& p)
@@ -656,8 +660,7 @@ void App::do_write()
                       set_status(friendly_stage(p.stage));
                       if (p.stage == program_stage && p.done > last_done)
                       {
-                          const uint32_t addr =
-                              canmatik::mx5::kMinFlashStart + static_cast<uint32_t>(blocks) * 0x400u;
+                          const uint32_t addr = canmatik::mx5::kMinFlashStart + static_cast<uint32_t>(blocks) * 0x400u;
                           if (addr + 0x400u <= image.size())
                           {
                               log_.line("block %06X  sum %08X  programmed", addr, block_sum(&image[addr], 0x400));
@@ -685,8 +688,8 @@ void App::do_write()
               {
                   log_.line("WRITE FAILED at stage '%s': %s", canmatik::mx5::stage_name(report.reached),
                             report.error.c_str());
-                  const std::string why = canmatik::mx5::describe_sbl_exception(
-                      report.error, canmatik::mx5::embedded_sbl().size());
+                  const std::string why =
+                      canmatik::mx5::describe_sbl_exception(report.error, canmatik::mx5::embedded_sbl().size());
                   if (!why.empty())
                   {
                       log_.raw(why);
@@ -704,10 +707,10 @@ void App::do_write()
                   if (report.ecu_may_be_partial)
                   {
                       log_.line("THE ECU MAY BE PARTIALLY WRITTEN. Do NOT switch the ignition off: run the "
-                                "post-mortem first (mx5rw write --image <rom> --postmortem).");
+                                "post-mortem first (mx5rw_cli write --image <rom> --postmortem).");
                   }
                   session.disconnect();
-                  set_status("WRITE FAILED");
+                  set_status(tr("status.write.failed"));
                   return;
               }
 
@@ -717,7 +720,7 @@ void App::do_write()
               if (!verify)
               {
                   session.disconnect();
-                  set_status("write accepted (not verified)");
+                  set_status(tr("status.write.accepted"));
                   return;
               }
 
@@ -726,7 +729,7 @@ void App::do_write()
               // write times out. Wait for the ECU to answer again before reading.
               session.disconnect();
               set_progress(0.0);
-              set_status("Waiting for the ECU to restart");
+              set_status(tr("status.waiting.restart"));
               log_.line("waiting for the PCM to reboot into the new firmware");
 
               bool alive = false;
@@ -750,12 +753,12 @@ void App::do_write()
                   session.disconnect();
                   log_.line("the ECU did not come back within 30 s. The write was accepted; cycle the ignition "
                             "and read the ROM back to confirm it.");
-                  set_status("Written - verify by hand after an ignition cycle");
+                  set_status(tr("status.write.byhand"));
                   return;
               }
 
               log_.line("verifying: reading the ROM back");
-              set_status("Verifying");
+              set_status(tr("status.verifying"));
               set_progress(0.0);
               auto back = session.read_rom(
                   [this](const Progress& p)
@@ -788,26 +791,25 @@ void App::do_write()
               if (diff == 0)
               {
                   log_.line("VERIFIED: the ECU holds exactly the image that was written");
-                  set_status("verified");
+                  set_status(tr("status.verified"));
               }
               else
               {
-                  log_.line("VERIFY MISMATCH: %zu byte(s) differ, first at 0x%05X", diff,
-                            static_cast<unsigned>(first));
-                  set_status("verify mismatch");
+                  log_.line("VERIFY MISMATCH: %zu byte(s) differ, first at 0x%05X", diff, static_cast<unsigned>(first));
+                  set_status(tr("status.verify.mismatch"));
               }
           });
 }
 
 void App::draw_device_panel()
 {
-    ImGui::SeparatorText("ECU");
+    ImGui::SeparatorText(tr("ecu.header"));
     ImGui::TextDisabled("%s", provider_note_.c_str());
 
     ImGui::BeginDisabled(busy_.load());
     if (devices_.empty())
     {
-        ImGui::TextDisabled("no adapter found");
+        ImGui::TextDisabled("%s", tr("ecu.none"));
     }
     else
     {
@@ -818,30 +820,30 @@ void App::draw_device_panel()
             names.push_back(d.name.c_str());
         }
         ImGui::SetNextItemWidth(280);
-        ImGui::Combo("adapter", &device_, names.data(), static_cast<int>(names.size()));
+        ImGui::Combo(tr("ecu.adapter"), &device_, names.data(), static_cast<int>(names.size()));
     }
     ImGui::SameLine();
-    if (ImGui::Button("Refresh"))
+    if (ImGui::Button(tr("ecu.refresh")))
     {
         refresh_devices();
     }
 
     ImGui::SetNextItemWidth(280);
-    ImGui::InputText("ECU password", ecu_salt_, sizeof(ecu_salt_));
+    ImGui::InputText(tr("ecu.password"), ecu_salt_, sizeof(ecu_salt_));
     ImGui::SameLine();
     ImGui::TextDisabled("(?)");
     if (ImGui::IsItemHovered())
     {
-        ImGui::SetTooltip("SecurityAccess salt, 5 characters.\nLeave empty for the stock Mazda key.");
+        ImGui::SetTooltip("%s", tr("ecu.password.help"));
     }
     ImGui::EndDisabled();
 }
 
 void App::draw_rom_panel()
 {
-    ImGui::SeparatorText("ROM");
+    ImGui::SeparatorText(tr("rom.header"));
     ImGui::BeginDisabled(busy_.load());
-    if (ImGui::Button("Browse..."))
+    if (ImGui::Button(tr("rom.browse")))
     {
         const std::string p = file_dialog(false, "Open a ROM image", nullptr);
         if (!p.empty())
@@ -851,7 +853,7 @@ void App::draw_rom_panel()
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(rom_.empty());
-    if (ImGui::Button("Save as..."))
+    if (ImGui::Button(tr("rom.saveas")))
     {
         const std::string p = file_dialog(true, "Save the ROM image", rom_path_.c_str());
         if (!p.empty())
@@ -864,7 +866,7 @@ void App::draw_rom_panel()
 
     if (rom_.empty())
     {
-        ImGui::TextDisabled("no image loaded");
+        ImGui::TextDisabled("%s", tr("rom.none"));
         return;
     }
     ImGui::TextWrapped("%s", rom_path_.c_str());
@@ -883,32 +885,32 @@ void App::draw_actions_panel()
     const bool idle = !busy_.load();
     const bool have_rom = rom_.size() == canmatik::mx5::kNcRomSize;
 
-    ImGui::SeparatorText("ROM tools");
+    ImGui::SeparatorText(tr("tools.header"));
     ImGui::BeginDisabled(!idle || rom_.empty());
-    if (ImGui::Button("Validate", ImVec2(120, 0)))
+    if (ImGui::Button(tr("tools.validate"), ImVec2(120, 0)))
     {
         do_validate();
     }
     ImGui::SameLine();
-    if (ImGui::Button("Fix checksums", ImVec2(140, 0)))
+    if (ImGui::Button(tr("tools.fix"), ImVec2(140, 0)))
     {
         do_fix_checksums();
     }
     ImGui::SameLine();
-    if (ImGui::Button("Show password", ImVec2(140, 0)))
+    if (ImGui::Button(tr("tools.showkey"), ImVec2(140, 0)))
     {
         do_show_key();
     }
 
     ImGui::SetNextItemWidth(160);
-    ImGui::InputText("new password", new_salt_, sizeof(new_salt_));
+    ImGui::InputText(tr("tools.newpassword"), new_salt_, sizeof(new_salt_));
     ImGui::SameLine();
-    if (ImGui::Button("Set", ImVec2(70, 0)))
+    if (ImGui::Button(tr("tools.set"), ImVec2(70, 0)))
     {
         do_set_key();
     }
     ImGui::SameLine();
-    if (ImGui::Button("Reset to stock", ImVec2(140, 0)))
+    if (ImGui::Button(tr("tools.reset"), ImVec2(140, 0)))
     {
         do_reset_key();
     }
@@ -916,7 +918,7 @@ void App::draw_actions_panel()
 
     ImGui::SeparatorText("ECU");
     ImGui::BeginDisabled(!idle);
-    if (ImGui::Button("Read ROM from ECU", ImVec2(220, 34)))
+    if (ImGui::Button(tr("action.read"), ImVec2(220, 34)))
     {
         if (ready_to_talk())
         {
@@ -925,24 +927,45 @@ void App::draw_actions_panel()
     }
     ImGui::EndDisabled();
 
-    ImGui::Checkbox("correct checksums before writing", &fix_before_write_);
-    ImGui::Checkbox("read back and verify after writing", &verify_after_write_);
-    ImGui::Checkbox("I understand a failed write can brick this ECU", &confirm_write_);
+    ImGui::Checkbox(tr("action.fixfirst"), &fix_before_write_);
+    ImGui::Checkbox(tr("action.verify"), &verify_after_write_);
+    ImGui::Checkbox(tr("action.confirm"), &confirm_write_);
 
     ImGui::BeginDisabled(!idle || !have_rom || !confirm_write_);
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.11f, 0.13f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.70f, 0.14f, 0.16f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.80f, 0.18f, 0.20f, 1.0f));
-    if (ImGui::Button("WRITE ROM TO ECU", ImVec2(220, 34)))
+    if (ImGui::Button(tr("action.write"), ImVec2(220, 34)))
     {
         if (ready_to_talk())
         {
-            do_write();
+            write_popup_ = true;
         }
     }
     ImGui::PopStyleColor(3);
     ImGui::EndDisabled();
 
+    if (write_popup_)
+    {
+        ImGui::OpenPopup("##write_warning");
+        write_popup_ = false;
+    }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (ImGui::BeginPopupModal("##write_warning", nullptr,
+                               ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar))
+    {
+        ImGui::SeparatorText(tr("warn.title"));
+        ImGui::PushTextWrapPos(420.0f);
+        ImGui::TextUnformatted(tr("warn.body"));
+        ImGui::PopTextWrapPos();
+        ImGui::Spacing();
+        if (ImGui::Button(tr("warn.ok"), ImVec2(120, 0)))
+        {
+            ImGui::CloseCurrentPopup();
+            do_write();
+        }
+        ImGui::EndPopup();
+    }
 }
 
 void App::draw_progress()
@@ -952,7 +975,7 @@ void App::draw_progress()
         std::lock_guard<std::mutex> lock(status_mu_);
         status = status_;
     }
-    ImGui::SeparatorText("Status");
+    ImGui::SeparatorText(tr("status.header"));
     ImGui::ProgressBar(static_cast<float>(progress_.load()), ImVec2(-1, 22));
     if (busy_.load())
     {
@@ -966,20 +989,20 @@ void App::draw_progress()
 
 void App::draw_log()
 {
-    ImGui::SeparatorText("Log");
-    if (ImGui::Button("Copy all"))
+    ImGui::SeparatorText(tr("log.header"));
+    if (ImGui::Button(tr("log.copy")))
     {
         ImGui::SetClipboardText(log_cache_.c_str());
     }
     ImGui::SameLine();
-    if (ImGui::Button("Clear"))
+    if (ImGui::Button(tr("log.clear")))
     {
         log_.clear();
     }
     ImGui::SameLine();
-    ImGui::Checkbox("follow", &log_follow_);
+    ImGui::Checkbox(tr("log.follow"), &log_follow_);
     ImGui::SameLine();
-    ImGui::TextDisabled("also written to mx5rw.log");
+    ImGui::TextDisabled("%s", tr("log.file"));
 
     if (log_.take_dirty())
     {
@@ -987,6 +1010,113 @@ void App::draw_log()
     }
     ImGui::InputTextMultiline("##log", log_cache_.data(), log_cache_.size() + 1, ImVec2(-1, -1),
                               ImGuiInputTextFlags_ReadOnly);
+}
+
+void App::load_settings()
+{
+    // First run: follow the Windows display language when we have it.
+    {
+        wchar_t locale[LOCALE_NAME_MAX_LENGTH]{};
+        if (GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH) > 0)
+        {
+            char code[8]{};
+            for (int i = 0; i < 7 && locale[i] != L'\0' && locale[i] != L'-'; ++i)
+            {
+                code[i] = static_cast<char>(locale[i]);
+            }
+            for (int i = 0; i < language_count(); ++i)
+            {
+                if (std::string(code) == languages()[i].code)
+                {
+                    set_language(i);
+                }
+            }
+        }
+    }
+
+    std::ifstream f(exe_dir() + "\\mx5rw.ini");
+    std::string line;
+    while (std::getline(f, line))
+    {
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n'))
+        {
+            line.pop_back();
+        }
+        if (line.rfind("license_accepted=", 0) == 0)
+        {
+            license_accepted_ = line.substr(17) == "1";
+        }
+        else if (line.rfind("language=", 0) == 0)
+        {
+            const std::string code = line.substr(9);
+            for (int i = 0; i < language_count(); ++i)
+            {
+                if (code == languages()[i].code)
+                {
+                    set_language(i);
+                }
+            }
+        }
+    }
+}
+
+void App::save_settings()
+{
+    std::ofstream f(exe_dir() + "\\mx5rw.ini", std::ios::trunc);
+    f << "license_accepted=" << (license_accepted_ ? 1 : 0) << "\n";
+    f << "language=" << languages()[current_language()].code << "\n";
+}
+
+void App::draw_language_picker()
+{
+    std::vector<const char*> names;
+    names.reserve(static_cast<std::size_t>(language_count()));
+    for (int i = 0; i < language_count(); ++i)
+    {
+        names.push_back(languages()[i].name);
+    }
+    int cur = current_language();
+    ImGui::SetNextItemWidth(140);
+    if (ImGui::Combo(tr("ui.language"), &cur, names.data(), language_count()))
+    {
+        set_language(cur);
+        save_settings();
+    }
+}
+
+void App::draw_license_gate()
+{
+    static const std::string text(reinterpret_cast<const char*>(canmatik::mx5::embedded::mx5_license),
+                                  canmatik::mx5::embedded::mx5_license_size);
+
+    draw_language_picker();
+    ImGui::SeparatorText(tr("license.title"));
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextUnformatted(tr("license.intro"));
+    ImGui::TextUnformatted(tr("license.contact"));
+    ImGui::Spacing();
+    ImGui::TextColored(ImVec4(0.68f, 0.09f, 0.11f, 1.0f), "%s", tr("license.warning"));
+    ImGui::PopTextWrapPos();
+    ImGui::Spacing();
+
+    const float controls = ImGui::GetFrameHeightWithSpacing() * 2.0f + 12.0f;
+    ImGui::InputTextMultiline("##license_text", const_cast<char*>(text.c_str()), text.size() + 1,
+                              ImVec2(-1, ImGui::GetContentRegionAvail().y - controls), ImGuiInputTextFlags_ReadOnly);
+
+    ImGui::Checkbox(tr("license.accept"), &license_checkbox_);
+    ImGui::BeginDisabled(!license_checkbox_);
+    if (ImGui::Button(tr("license.continue"), ImVec2(160, 0)))
+    {
+        license_accepted_ = true;
+        save_settings();
+        log_.line("licence accepted");
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button(tr("license.quit"), ImVec2(120, 0)))
+    {
+        PostQuitMessage(0);
+    }
 }
 
 void App::take_pending_rom()
@@ -1016,7 +1146,15 @@ void App::draw()
                  ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus);
 
+    if (!license_accepted_)
+    {
+        draw_license_gate();
+        ImGui::End();
+        return;
+    }
+
     ImGui::BeginChild("left", ImVec2(430, 0), ImGuiChildFlags_Border);
+    draw_language_picker();
     draw_device_panel();
     draw_rom_panel();
     draw_actions_panel();

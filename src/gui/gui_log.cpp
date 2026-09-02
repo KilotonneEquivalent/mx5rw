@@ -42,10 +42,9 @@ std::string to_ascii(const std::string& in)
         const char* utf8;
         const char* ascii;
     } kFolds[] = {
-        {"\xE2\x80\x94", "-"},  {"\xE2\x80\x93", "-"},  {"\xE2\x80\x98", "'"},
-        {"\xE2\x80\x99", "'"},  {"\xE2\x80\x9C", "\""}, {"\xE2\x80\x9D", "\""},
-        {"\xE2\x80\xA6", "..."}, {"\xC2\xA0", " "},     {"\xC2\xB5", "u"},
-        {"\xC2\xA7", "s"},
+        {"\xE2\x80\x94", "-"},  {"\xE2\x80\x93", "-"},  {"\xE2\x80\x98", "'"},   {"\xE2\x80\x99", "'"},
+        {"\xE2\x80\x9C", "\""}, {"\xE2\x80\x9D", "\""}, {"\xE2\x80\xA6", "..."}, {"\xC2\xA0", " "},
+        {"\xC2\xB5", "u"},      {"\xC2\xA7", "s"},
     };
     std::string out = in;
     for (const auto& f : kFolds)

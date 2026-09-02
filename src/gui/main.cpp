@@ -10,6 +10,8 @@
 #include <tchar.h>
 #include <windows.h>
 
+#include <string>
+
 #include "imgui.h"
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_win32.h"
@@ -68,8 +70,8 @@ bool create_device(HWND hwnd)
                                                D3D11_SDK_VERSION, &sd, &g_swapchain, &g_device, &got, &g_context);
     if (hr == DXGI_ERROR_UNSUPPORTED)
     {
-        hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, levels, 2, D3D11_SDK_VERSION,
-                                           &sd, &g_swapchain, &g_device, &got, &g_context);
+        hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, levels, 2, D3D11_SDK_VERSION, &sd,
+                                           &g_swapchain, &g_device, &got, &g_context);
     }
     if (FAILED(hr))
     {
@@ -135,13 +137,12 @@ static LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
 int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
 {
-    WNDCLASSEXW wc = {sizeof(wc),   CS_CLASSDC, WndProc, 0L,      0L,
-                      hInstance,    nullptr,    nullptr, nullptr, nullptr,
-                      L"mx5rwGui",  nullptr};
+    WNDCLASSEXW wc = {sizeof(wc), CS_CLASSDC, WndProc, 0L,      0L,          hInstance,
+                      nullptr,    nullptr,    nullptr, nullptr, L"mx5rwGui", nullptr};
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     RegisterClassExW(&wc);
-    HWND hwnd = CreateWindowW(wc.lpszClassName, L"mx5rw - Mazda NC PCM read/write", WS_OVERLAPPEDWINDOW, 100, 100,
-                              1280, 800, nullptr, nullptr, wc.hInstance, nullptr);
+    HWND hwnd = CreateWindowW(wc.lpszClassName, L"mx5rw - Mazda NC PCM read/write", WS_OVERLAPPEDWINDOW, 100, 100, 1280,
+                              800, nullptr, nullptr, wc.hInstance, nullptr);
 
     if (!create_device(hwnd))
     {
@@ -159,6 +160,19 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+
+    // A Windows font with Cyrillic coverage; the built-in font is ASCII-only.
+    {
+        wchar_t windir[MAX_PATH]{};
+        GetWindowsDirectoryW(windir, MAX_PATH);
+        char path[MAX_PATH]{};
+        WideCharToMultiByte(CP_UTF8, 0, windir, -1, path, sizeof(path), nullptr, nullptr);
+        const std::string font = std::string(path) + "\\Fonts\\segoeui.ttf";
+        if (!io.Fonts->AddFontFromFileTTF(font.c_str(), 18.0f, nullptr, io.Fonts->GetGlyphRangesCyrillic()))
+        {
+            io.Fonts->AddFontDefault();
+        }
+    }
     mx5gui::apply_theme();
 
     ImGui_ImplWin32_Init(hwnd);
@@ -205,7 +219,7 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
             app.draw();
             ImGui::Render();
 
-            const float clear[4] = {0.086f, 0.086f, 0.090f, 1.0f};
+            const float clear[4] = {0.90f, 0.90f, 0.91f, 1.0f};
             g_context->OMSetRenderTargets(1, &g_rtv, nullptr);
             g_context->ClearRenderTargetView(g_rtv, clear);
             ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());

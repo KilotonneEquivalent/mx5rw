@@ -41,6 +41,11 @@ if(MX5RW_TOP_LEVEL AND MSVC)
 endif()
 
 option(MX5RW_BUILD_GUI "Build the mx5rw GUI (Windows, Dear ImGui + Direct3D 11)" ON)
+option(MX5RW_BUILD_CLI "Build the optional mx5rw_cli terminal tool" ON)
+
+if(WIN32)
+    enable_language(RC)
+endif()
 
 # PROJECT_IS_TOP_LEVEL exists from CMake 3.21; derive it for older CMake.
 if(NOT DEFINED PROJECT_IS_TOP_LEVEL)
@@ -149,7 +154,8 @@ elseif(NOT MX5RW_PLATFORM_TARGET AND WIN32)
 endif()
 
 if(MX5RW_PLATFORM_TARGET AND TARGET ${MX5RW_PLATFORM_TARGET})
-    # --- TinyLog: the CLI's session log (mx5rw-<stamp>.log) ------------------
+    if(MX5RW_BUILD_CLI)
+    # --- TinyLog: the CLI's session log (mx5rw_cli-<stamp>.log) --------------
     # CLI only — the mx5rw library stays tinylog-free (portable). Under CANmatik
     # the `tinylog` target already exists; standalone, build it the same way
     # CANmatik does: log.cc as a static library over the submodule's own zstd,
@@ -174,24 +180,22 @@ if(MX5RW_PLATFORM_TARGET AND TARGET ${MX5RW_PLATFORM_TARGET})
         target_compile_options(tinylog PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>)
     endif()
 
-    # Target name mx5rw_cli to avoid colliding with the mx5rw library; the binary
-    # is mx5rw(.exe) via OUTPUT_NAME.
+    # The optional terminal tool, shipped as mx5rw_cli.exe.
     add_executable(mx5rw_cli
         src/mx5rw/main.cpp
         src/mx5rw/cli_log.cpp     # say(): console + TinyLog session log
         src/mx5rw/keycmd.cpp
         src/mx5rw/write_cli.cpp   # cmd_write
         src/mx5rw/read_cli.cpp  # cmd_read
+        "${MX5RW_ROOT}/assets/mx5rw.rc"
     )
-    set_target_properties(mx5rw_cli PROPERTIES OUTPUT_NAME mx5rw)
     target_compile_features(mx5rw_cli PRIVATE cxx_std_20)
-    # attack.cpp's #pragma omp is a harmless no-op without -fopenmp; silence the
-    # unknown-pragma warning on the compilers where that's a warning at all.
     target_compile_options(mx5rw_cli PRIVATE
         $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wno-unknown-pragmas>)
     # The platform target PUBLIC-exports the host include root, so the CLI's
     # platform/win32/*.h includes resolve through the link.
     target_link_libraries(mx5rw_cli PRIVATE mx5rw ${MX5RW_PLATFORM_TARGET} tinylog)
+    endif()
 
     # --- GUI (Dear ImGui, Win32 + Direct3D 11) -------------------------------
     if(MX5RW_BUILD_GUI AND WIN32)
@@ -218,12 +222,41 @@ if(MX5RW_PLATFORM_TARGET AND TARGET ${MX5RW_PLATFORM_TARGET})
         target_compile_features(imgui PUBLIC cxx_std_20)
         target_compile_options(imgui PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/w>)
 
+        # Translations: every lang/*.lang becomes one language inside the binary,
+        # so a new language means dropping a file in lang/ and rebuilding.
+        file(GLOB MX5RW_LANG_FILES CONFIGURE_DEPENDS "${MX5RW_ROOT}/lang/*.lang")
+        set(MX5_LANG_GEN "${CMAKE_CURRENT_BINARY_DIR}/mx5_lang_gen.cpp")
+        add_custom_command(
+            OUTPUT "${MX5_LANG_GEN}"
+            COMMAND ${Python3_EXECUTABLE} "${MX5RW_ROOT}/tools/embed_lang.py"
+                    "${MX5_LANG_GEN}" ${MX5RW_LANG_FILES}
+            DEPENDS "${MX5RW_ROOT}/tools/embed_lang.py" ${MX5RW_LANG_FILES}
+            COMMENT "Baking the UI translations"
+            VERBATIM
+        )
+
+        # The licence the first-run screen shows.
+        set(MX5_LICENSE_GEN "${CMAKE_CURRENT_BINARY_DIR}/mx5_license_gen.cpp")
+        add_custom_command(
+            OUTPUT "${MX5_LICENSE_GEN}"
+            COMMAND ${Python3_EXECUTABLE} "${MX5RW_ROOT}/tools/embed_binary.py"
+                    "${MX5_LICENSE_GEN}" mx5_license "${MX5RW_ROOT}/LICENSE"
+            DEPENDS "${MX5RW_ROOT}/tools/embed_binary.py" "${MX5RW_ROOT}/LICENSE"
+            COMMENT "Embedding the licence"
+            VERBATIM
+        )
+
         add_executable(mx5rw_gui WIN32
             src/gui/main.cpp
             src/gui/app.cpp
             src/gui/gui_log.cpp
+            src/gui/i18n.cpp
+            "${MX5_LANG_GEN}"
+            "${MX5_LICENSE_GEN}"
+            "${MX5RW_ROOT}/assets/mx5rw.rc"
         )
-        set_target_properties(mx5rw_gui PROPERTIES OUTPUT_NAME mx5rw-gui)
+        # The default, user-facing binary: mx5rw.exe IS the GUI.
+        set_target_properties(mx5rw_gui PROPERTIES OUTPUT_NAME mx5rw)
         target_compile_features(mx5rw_gui PRIVATE cxx_std_20)
         target_link_libraries(mx5rw_gui PRIVATE mx5rw ${MX5RW_PLATFORM_TARGET} imgui comdlg32)
     endif()

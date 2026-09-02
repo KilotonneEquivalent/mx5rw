@@ -1,0 +1,83 @@
+# mx5rw UI text, English. This is the fallback for every other language:
+# a key missing from another .lang file is taken from here.
+language = English
+
+app.title = mx5rw - Mazda NC PCM read/write
+
+license.title = Licence agreement
+license.intro = mx5rw is free for any noncommercial purpose. Commercial use requires a separate licence.
+license.contact = Commercial licensing: ookami@mail.ru
+license.warning = This tool writes the engine ECU. A failed write can leave the car undriveable. You use it at your own risk, on hardware you own.
+license.accept = I have read and accept these terms
+license.continue = Continue
+license.quit = Quit
+
+ecu.header = ECU
+ecu.adapter = adapter
+ecu.refresh = Refresh
+ecu.none = no adapter found
+ecu.password = ECU password
+ecu.password.help = SecurityAccess salt, 5 characters.\nLeave empty for the stock Mazda key.
+
+rom.header = ROM
+rom.browse = Browse...
+rom.saveas = Save as...
+rom.none = no image loaded
+rom.calid = cal-id
+rom.checksums.ok = all valid
+rom.checksums.bad = MISMATCH
+rom.ranges = checksum ranges
+
+tools.header = ROM tools
+tools.validate = Validate
+tools.fix = Fix checksums
+tools.showkey = Show password
+tools.newpassword = new password
+tools.set = Set
+tools.reset = Reset to stock
+
+action.read = Read ROM from ECU
+action.write = WRITE ROM TO ECU
+action.fixfirst = correct checksums before writing
+action.verify = read back and verify after writing
+action.confirm = I understand a failed write can brick this ECU
+
+warn.title = Before you continue
+warn.body = The ECU is about to be erased and rewritten.\n\nDo not close this window.\nDo not switch the ignition off.\nDo not unplug the adapter.\nKeep the battery charged.\n\nIf the write fails, do NOT switch the ignition off: the loader keeps a record in PCM RAM that a power cycle destroys.
+warn.ok = OK
+
+status.header = Status
+status.idle = idle
+status.connecting = Connecting
+status.connect.failed = Connect failed
+status.reading = Reading ROM
+status.read.failed = Read failed
+status.read.done = Read complete
+status.writing = Writing
+status.write.failed = WRITE FAILED
+status.verifying = Verifying
+status.verified = verified
+status.verify.mismatch = verify mismatch
+status.waiting.restart = Waiting for the ECU to restart
+status.write.accepted = write accepted (not verified)
+status.write.byhand = Written - verify by hand after an ignition cycle
+status.rom.valid = ROM valid
+status.rom.invalid = ROM has bad checksums
+
+stage.session = Opening a programming session
+stage.counter = Reading the flash counter
+stage.prepare = Requesting download
+stage.bootblock = Uploading the loader
+stage.erase = Erasing flash memory
+stage.program = Writing flash memory
+stage.finalise = Finishing up
+stage.verify = Verifying
+stage.done = Done
+
+log.header = Log
+log.copy = Copy all
+log.clear = Clear
+log.follow = follow
+log.file = also written to mx5rw.log
+
+ui.language = Language

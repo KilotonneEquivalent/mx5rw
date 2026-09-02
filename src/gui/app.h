@@ -39,11 +39,16 @@ public:
     }
 
 private:
+    void draw_license_gate();
+    void draw_language_picker();
     void draw_device_panel();
     void draw_rom_panel();
     void draw_actions_panel();
     void draw_progress();
     void draw_log();
+
+    void load_settings();
+    void save_settings();
 
     void refresh_devices();
     void load_rom(const std::string& path);
@@ -99,6 +104,10 @@ private:
     std::string action_;
     bool log_follow_ = true;
     std::string log_cache_;
+
+    bool license_accepted_ = false;
+    bool license_checkbox_ = false;
+    bool write_popup_ = false;
 };
 
 } // namespace mx5gui
