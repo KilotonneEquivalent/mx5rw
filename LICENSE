@@ -27,5 +27,14 @@ This software writes the engine control unit of a motor vehicle. A failed
 write can leave the vehicle undriveable. The "as is" and no-liability terms
 above apply to that in full: use it on hardware you own, at your own risk.
 
-Third-party components keep their own licences: third_party/cansdk,
-third_party/tinylog, third_party/zstd, and Dear ImGui (fetched at build time).
+Bundled components and their licences:
+
+  third_party/cansdk              MIT   (c) Pugnator
+  third_party/tinylog             MIT   (c) Lavrentii Ivanov
+  third_party/tinylog/vendor/zstd BSD-3-Clause, or GPLv2 at your option
+                                        (c) Meta Platforms, Inc.
+  Dear ImGui (fetched at build)   MIT   (c) Omar Cornut
+
+Everything the GUI links is MIT or BSD, so a binary may be redistributed under
+those terms. Keep this file, and the licence texts under third_party/, with any
+copy you distribute.
