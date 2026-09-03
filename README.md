@@ -34,7 +34,7 @@ cmake --build build --config Release
 ```
 
 - `mx5rw.exe` — the GUI, the default tool
-- `mx5rw_cli.exe` — the terminal tool, built as well (`-DMX5RW_BUILD_CLI=OFF` to skip it)
+- `mx5rw_cli.exe` — the optional terminal tool (`-DMX5RW_BUILD_CLI=ON` to build it)
 
 ## Usage
 

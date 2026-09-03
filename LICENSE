@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2026 Pugnator <ookami@mail.ru>
+Copyright (c) 2026 Lavrentiy Ivanov <laffkin@gmail.com>
 https://github.com/petrolhead-electronics/mx5rw
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -29,7 +29,7 @@ above apply to that in full: use it on hardware you own, at your own risk.
 
 Bundled components and their licences:
 
-  third_party/cansdk              MIT   (c) Pugnator
+  third_party/cansdk              MIT   (c) Lavrentiy Ivanov
   third_party/tinylog             MIT   (c) Lavrentii Ivanov
   third_party/tinylog/vendor/zstd BSD-3-Clause, or GPLv2 at your option
                                         (c) Meta Platforms, Inc.
