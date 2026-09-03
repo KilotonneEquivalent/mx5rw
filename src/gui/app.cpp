@@ -1052,15 +1052,6 @@ void App::draw_actions_panel()
     ImGui::PopStyleColor(3);
     ImGui::EndDisabled();
 
-    if (busy_.load() && cancellable_.load())
-    {
-        if (ImGui::Button(tr("action.cancel"), ImVec2(full, 0)))
-        {
-            cancel_.store(true);
-            log_.line("cancelling at the operator's request");
-        }
-    }
-
     if (write_popup_)
     {
         ImGui::OpenPopup("##write_warning");
@@ -1094,6 +1085,22 @@ void App::draw_actions_panel()
     ImGui::PopStyleColor();
 }
 
+// The current fraction, with the erase interpolated: it reports no bytes, so
+// without this the bar would sit still for 19 s and then jump.
+double App::shown_progress() const
+{
+    if (!erasing_.load())
+    {
+        return progress_.load();
+    }
+    const long long now =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+    const double secs = static_cast<double>(now - erase_started_ms_.load()) / 1000.0;
+    const double done = secs / kEraseSeconds > 1.0 ? 1.0 : secs / kEraseSeconds;
+    return kEraseBase + (kProgramBase - kEraseBase) * done;
+}
+
 void App::draw_progress()
 {
     std::string status;
@@ -1102,24 +1109,77 @@ void App::draw_progress()
         status = status_;
     }
     ImGui::SeparatorText(tr("status.header"));
-    double shown = progress_.load();
-    if (erasing_.load())
+    ImGui::TextDisabled("%s", status.c_str());
+}
+
+// While something is running this is the whole interface: what it is doing, how
+// far along, and the last few lines of the log so a long write visibly moves.
+void App::draw_progress_popup()
+{
+    if (busy_.load() && !progress_open_)
     {
-        const long long now = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                  std::chrono::steady_clock::now().time_since_epoch())
-                                  .count();
-        const double secs = static_cast<double>(now - erase_started_ms_.load()) / 1000.0;
-        const double done = secs / kEraseSeconds > 1.0 ? 1.0 : secs / kEraseSeconds;
-        shown = kEraseBase + (kProgramBase - kEraseBase) * done;
+        ImGui::OpenPopup("##progress");
+        progress_open_ = true;
     }
-    ImGui::ProgressBar(static_cast<float>(shown), ImVec2(-1, 22));
-    if (busy_.load())
+    if (!progress_open_)
     {
-        ImGui::Text("%s: %s", action_.c_str(), status.c_str());
+        return;
     }
-    else
+
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(560.0f, 0.0f), ImGuiCond_Always);
+    if (ImGui::BeginPopupModal("##progress", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                                                          ImGuiWindowFlags_NoMove))
     {
-        ImGui::TextDisabled("%s", status.c_str());
+        std::string status;
+        {
+            std::lock_guard<std::mutex> lock(status_mu_);
+            status = status_;
+        }
+
+        ImGui::SeparatorText(action_.c_str());
+        ImGui::TextUnformatted(status.c_str());
+        ImGui::Spacing();
+        ImGui::ProgressBar(static_cast<float>(shown_progress()), ImVec2(-FLT_MIN, 24));
+        ImGui::Spacing();
+
+        // The tail of the log: block addresses and checksums as they go by.
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
+        ImGui::BeginChild("##progresslog", ImVec2(-FLT_MIN, ImGui::GetTextLineHeightWithSpacing() * 6.0f),
+                          ImGuiChildFlags_Borders);
+        std::size_t at = log_cache_.size();
+        for (int line = 0; line < 6 && at != 0; ++line)
+        {
+            const std::size_t nl = log_cache_.find_last_of('\n', at - 1);
+            at = (nl == std::string::npos) ? 0 : nl;
+            if (at == 0)
+            {
+                break;
+            }
+        }
+        ImGui::TextUnformatted(log_cache_.c_str() + at);
+        ImGui::SetScrollHereY(1.0f);
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+
+        if (cancellable_.load())
+        {
+            ImGui::Spacing();
+            centred_button_pos(140.0f);
+            if (ImGui::Button(tr("action.cancel"), ImVec2(140, 0)))
+            {
+                cancel_.store(true);
+                log_.line("cancelling at the operator's request");
+            }
+        }
+
+        if (!busy_.load())
+        {
+            progress_open_ = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
     }
 }
 
@@ -1409,6 +1469,10 @@ void App::centred_button_pos(float width)
 
 void App::draw_message_popup()
 {
+    if (progress_open_)
+    {
+        return; // let the progress modal close first; the result waits a frame
+    }
     if (message_pending_.exchange(false))
     {
         message_open_ = true;
@@ -1479,6 +1543,7 @@ void App::draw()
 {
     take_pending_rom();
     take_pending_salt();
+    draw_progress_popup();
     draw_message_popup();
 
     const ImGuiViewport* vp = ImGui::GetMainViewport();

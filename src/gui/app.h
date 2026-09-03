@@ -46,7 +46,9 @@ private:
     void draw_device_panel();
     void draw_rom_panel();
     void draw_actions_panel();
+    [[nodiscard]] double shown_progress() const;
     void draw_progress();
+    void draw_progress_popup();
     void draw_log();
 
     void load_settings();
@@ -121,6 +123,10 @@ private:
     MsgKind message_kind_ = MsgKind::Info;
     std::atomic<bool> message_pending_{false};
     bool message_open_ = false;
+    // The progress modal owns the screen while an operation runs. A result
+    // dialog waits for it to close: ImGui stacks modals, and two at once reads
+    // as a bug.
+    bool progress_open_ = false;
 
     // Erase reports no byte progress, so the bar interpolates over the measured
     // duration to keep the whole write monotonic.
