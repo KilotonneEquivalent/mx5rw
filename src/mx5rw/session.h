@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: MIT
- * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ * Copyright (c) 2026 Lavrentiy Ivanov <laffkin@gmail.com>
  * See LICENSE.
  */
 
@@ -42,7 +42,7 @@ public:
     // SecurityAccess keys for the ECU, tried in order until one is accepted. A
     // salt is the 5-byte password in the ROM's security block; empty means the
     // factory "MazdA". Applies to every operation that opens a session: read,
-    // write, probe, erase, post-mortem.
+    // write, erase, post-mortem, read.
     void set_key_salt(std::vector<uint8_t> salt)
     {
         key_salts_.assign(1, std::move(salt));
@@ -91,9 +91,6 @@ public:
                                                      const std::vector<uint8_t>& sbl_override = {},
                                                      uint32_t start = mx5::kMinFlashStart);
 
-    [[nodiscard]] mx5::WriteReport probe_program(const std::vector<uint8_t>& image, const std::vector<uint8_t>& sbl,
-                                                 uint32_t address, const std::vector<uint8_t>& data,
-                                                 ProgressFn progress = {});
 
     [[nodiscard]] mx5::WriteReport erase_block(const std::vector<uint8_t>& image, const std::vector<uint8_t>& sbl,
                                                uint32_t block, ProgressFn progress = {});

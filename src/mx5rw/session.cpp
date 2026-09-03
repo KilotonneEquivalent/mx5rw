@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: MIT
- * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ * Copyright (c) 2026 Lavrentiy Ivanov <laffkin@gmail.com>
  * See LICENSE.
  */
 
@@ -550,44 +550,6 @@ mx5::WriteReport Mx5Session::write_rom(const std::vector<uint8_t>& image, const 
     else
     {
         log(Severity::Error, "write failed before anything was erased: " + report.error);
-    }
-    return report;
-}
-
-mx5::WriteReport Mx5Session::probe_program(const std::vector<uint8_t>& image, const std::vector<uint8_t>& sbl,
-                                           uint32_t address, const std::vector<uint8_t>& data, ProgressFn progress)
-{
-    mx5::WriteReport report;
-    if (!connected())
-    {
-        report.error = "not connected";
-        return report;
-    }
-    char span[80];
-    std::snprintf(span, sizeof(span), "0x%05X + %zu bytes", static_cast<unsigned>(address), data.size());
-    log(Severity::Warning, std::string("PROBE write (no erase): ") + span +
-                               " — programs already-erased flash; nothing the ECU reads changes");
-
-    CapturingChannel capture(*channel_);
-    mx5::Mx5Writer writer(capture, model_->isotp);
-    writer.set_key_salts(key_salts_);
-    report = writer.probe_program(image, sbl, address, data,
-                                  [&](const mx5::WriteProgress& wp)
-                                  {
-                                      if (!progress)
-                                      {
-                                          return true;
-                                      }
-                                      Progress p;
-                                      p.done = wp.done;
-                                      p.total = wp.total;
-                                      p.stage = mx5::stage_name(wp.stage);
-                                      return progress(p);
-                                  });
-    if (auto saved = save_trace_asc(capture, "flash-probe", trace_dir_); !saved.path.empty())
-    {
-        report.capture_path = saved.path;
-        log(Severity::Info, "CAN trace of this probe saved to " + saved.path);
     }
     return report;
 }

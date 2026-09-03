@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: MIT
- * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ * Copyright (c) 2026 Lavrentiy Ivanov <laffkin@gmail.com>
  * See LICENSE.
  */
 
@@ -90,9 +90,6 @@ public:
     [[nodiscard]] WriteReport write_via_sbl(const std::vector<uint8_t>& image, const std::vector<uint8_t>& sbl,
                                             Progress progress = {}, uint32_t start = kMinFlashStart);
 
-    [[nodiscard]] WriteReport probe_program(const std::vector<uint8_t>& image, const std::vector<uint8_t>& sbl,
-                                            uint32_t address, const std::vector<uint8_t>& data, Progress progress = {});
-
     [[nodiscard]] WriteReport erase_block(const std::vector<uint8_t>& image, const std::vector<uint8_t>& sbl,
                                           uint32_t block, Progress progress = {});
 
@@ -149,7 +146,7 @@ private:
 [[nodiscard]] bool patch_sbl_start(std::vector<uint8_t>& sbl, uint32_t start, uint32_t mode = 0);
 
 /// The mode word patched into a loader blob, or -1 if it carries no parameter
-/// block. Modes 0 (write), 1 (probe) and 2 (erase) touch flash; 3 (post-mortem)
+/// block. Modes 0 (write) and 2 (erase) touch flash; 3 (post-mortem)
 /// and 4 (read) do not.
 [[nodiscard]] int sbl_mode(const std::vector<uint8_t>& sbl);
 
@@ -159,34 +156,5 @@ private:
 [[nodiscard]] bool sbl_speaks_seq(const std::vector<uint8_t>& sbl);
 
 inline constexpr uint32_t kFlashUnit = 0x80;
-
-struct ProbeTarget
-{
-    uint32_t address = 0;
-    uint32_t length = 0;
-    std::string reason;
-    [[nodiscard]] bool safe() const
-    {
-        return reason.empty();
-    }
-};
-
-[[nodiscard]] ProbeTarget check_probe_target(const std::vector<uint8_t>& image, uint32_t address, uint32_t length);
-
-[[nodiscard]] ProbeTarget find_probe_target(const std::vector<uint8_t>& image, uint32_t length = 0);
-
-[[nodiscard]] std::vector<uint8_t> probe_pattern(uint32_t length);
-
-struct ProbeVerdict
-{
-    bool ok = false;
-    uint32_t checked = 0;
-    uint32_t first_mismatch = 0;
-    uint8_t expected = 0, got = 0;
-    bool still_erased = false;
-    std::string summary;
-};
-
-[[nodiscard]] ProbeVerdict verify_probe(const std::vector<uint8_t>& readback, uint32_t address, uint32_t length);
 
 } // namespace canmatik::mx5

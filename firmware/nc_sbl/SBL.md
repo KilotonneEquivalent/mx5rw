@@ -8,26 +8,7 @@ From there this code owns the flash.
 
 DESTRUCTIVE. A wrong parameter bricks an ECU.
 
----
-
-## 1. Rules
-
-Break one and you lose an ECU or the evidence.
-
-| # | Rule |
-|---|---|
-| R1 | Never erase EB0/EB1 (`0x0000`–`0x1FFF`). They hold the boot ROM path. Erased = no CAN recovery. |
-| R2 | Never re-send a `36` block on the RAW stream (boot ROM, stock Denso loader). No counter there. The loader applies it twice at the next address. |
-| R3 | Re-send only on the SEQ2 stream, only after `76 <previous bsc>` or `7F 36 74`. Both mean nothing was programmed. |
-| R4 | Feed the external supervisor. See §7. Stop feeding = external reset ~1.5 s later, no trace. |
-| R5 | Never power-cycle a failed write before the post-mortem reads the black box. RAM is the only witness. |
-| R6 | Never CN400 boot-mode erase to "clean up". It erases EB0/EB1 and the evidence. |
-| R7 | Erase start must be a real block base. Misaligned start erases blocks the host will not rewrite. |
-| R8 | A partial write never reboots. Halt instead. |
-
----
-
-## 2. Memory organization
+## 1. Memory organization
 
 | Address | Contents |
 |---|---|
@@ -44,7 +25,7 @@ Black box copies live outside the loader image, its stack, and `0xFFFF0000`–`0
 Primary `0xFFFF7FC0`, mirror `0xFFFF1FC0`. Boot ROM download state is at
 `0xFFFFBFB0`–`0xFFFFBFC4`; its stack grows down from `0xFFFFBFA0`.
 
-## 3. Registers
+## 2. Registers
 
 Addresses are fact, from the captured-loader disassembly. Names are inference.
 
@@ -102,7 +83,7 @@ Skipping them was a candidate cause of `flash_init` returning `0x72` on the car.
 
 ---
 
-## 4. Upload
+## 3. Upload
 
 Boot block is `0x1800` bytes: `34` then six raw `36` frames. Erase starts on the
 final frame. Pad with `0xFF`, not `0x00` — `0x00` padding fails the erase.
@@ -120,7 +101,7 @@ places it at upload offset `0x1540`. This is why the loader must be smaller than
 
 Every upload before this was discovered got `7F 36 72`.
 
-## 5. Parameter block
+## 4. Parameter block
 
 Four be32 words in the image, found by magic, not by offset.
 
@@ -142,15 +123,9 @@ the initialiser and the patched value is ignored.
 | mode | name | flash touched |
 |---|---|---|
 | 0 | full write | erase from `start` to end, then program |
-| 1 | probe | none erased. Programs a short run at `start`. |
 | 2 | erase only | erase from `start` up, then stop |
 | 3 | post-mortem | none. No FWE, no download. |
 | 4 | read | none. No FWE, no download. Serves flash back over CAN. |
-
-Mode 1 works because NOR programming only clears 1 → 0: an already-erased region takes
-a program with no erase. It exercises session, security, `34`, upload, `36`, F-ZTAT
-program and `37` with the calibration never at risk. Host must point it at a genuinely
-erased region outside every checksum range.
 
 Mode 2 proves the erase path on hardware: the read-back shows `0xFF`. Erase-then-restore
 cannot prove that — programming original bytes over a FAILED erase reads identical.
@@ -158,9 +133,8 @@ Destructive: checksums are invalid until reflashed.
 
 Mode 3 reads the previous run's black box before the operator does anything else.
 
-Start validation: modes 0 and 2 require an exact erase-block base. Mode 1 requires
-`start >= 0x2000`, `< 0x100000`, and `128`-byte aligned. Bad start = `7F 36 75`.
-Bad mode = `7F 36 66`.
+Start validation: modes 0 and 2 require an exact erase-block base. Bad start =
+`7F 36 75`. Bad mode = `7F 36 66`.
 
 ---
 
@@ -178,7 +152,6 @@ routine may change flash. If the mailbox is stuck, halt with FWE low. The final 
 is the response the host is still holding for the last upload frame.
 
 Differential start = fewer blocks = fewer `78`s. Host tolerates up to the full count.
-Probe mode sends no `78`.
 
 ### Data stream (SEQ2)
 
@@ -205,7 +178,7 @@ previous block's data and say so.
 ### Exit
 
 `37` → `77` when complete. Complete means: mode 0, pointer reached `0x100000`;
-mode 1, pointer moved at all; mode 2, the erase loop finished.
+mode 2, the erase loop finished.
 
 Incomplete → `7F 37 79`, then halt. A partial write must not reboot (R8).
 
@@ -510,8 +483,7 @@ Toolchain `sh2eb-elf-`. Flags `-m2e -mb -Os -ffreestanding -fno-builtin -nostdli
 -nostartfiles`.
 
 `-Os`, not `-O2`: the image must stay below `0x1540` (§4) and `-O2` overran it when the
-block checksum went in. The loader is 5072 bytes with the read service in it, leaving
-368 spare. Nothing here is cycle-timed — MMIO is volatile, the FWE wait is
+block checksum went in. The loader is 5020 bytes, leaving 420 spare. Nothing here is cycle-timed — MMIO is volatile, the FWE wait is
 a coarse poll count — so size wins.
 
 build.sh fails the build if the entry is not `0xFFFF8000` at offset 0, or if the image

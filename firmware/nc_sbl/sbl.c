@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: MIT
- * Copyright (c) 2026 Pugnator <ookami@mail.ru>
+ * Copyright (c) 2026 Lavrentiy Ivanov <laffkin@gmail.com>
  * See LICENSE.
  */
 
@@ -451,8 +451,6 @@ volatile const uint32_t g_sbl_params[4] __attribute__((used)) = {
 };
 
 #define SBL_MODE_FULL 0u
-#define SBL_MODE_PROBE 1u
-
 #define SBL_MODE_ERASE 2u
 
 #define SBL_MODE_POSTMORTEM 3u
@@ -608,7 +606,7 @@ void sbl_main(void)
     {
         read_serve(); /* reads only: no FWE, no erase; never returns */
     }
-    if (mode != SBL_MODE_FULL && mode != SBL_MODE_PROBE && mode != SBL_MODE_ERASE)
+    if (mode != SBL_MODE_FULL && mode != SBL_MODE_ERASE)
     {
         bb_phase(BB_PHASE_FAILED);
         send_nrc(0x36, NRC_BAD_MODE);
@@ -627,19 +625,12 @@ void sbl_main(void)
     const uint32_t start = g_sbl_params[1];
 
     int start_ok = 0;
-    if (mode == SBL_MODE_PROBE)
+    for (int i = 0; i < FLASH_NUM_ERASE_BLOCKS; i++)
     {
-        start_ok = (start >= FLASH_CAL_START) && (start < FLASH_END) && ((start & (FLASH_UNIT - 1u)) == 0u);
-    }
-    else
-    {
-        for (int i = 0; i < FLASH_NUM_ERASE_BLOCKS; i++)
+        if (FLASH_ERASE_BLOCKS[i].base == start)
         {
-            if (FLASH_ERASE_BLOCKS[i].base == start)
-            {
-                start_ok = 1;
-                break;
-            }
+            start_ok = 1;
+            break;
         }
     }
     if (!start_ok)
@@ -649,27 +640,24 @@ void sbl_main(void)
         halt();
     }
 
-    if (mode != SBL_MODE_PROBE)
+    for (int i = 0; i < FLASH_NUM_ERASE_BLOCKS; i++)
     {
-        for (int i = 0; i < FLASH_NUM_ERASE_BLOCKS; i++)
+        if (FLASH_ERASE_BLOCKS[i].base < start)
         {
-            if (FLASH_ERASE_BLOCKS[i].base < start)
-            {
-                continue;
-            }
-            bb_set(BB_W_ADDR, FLASH_ERASE_BLOCKS[i].base);
-            if (send_nrc_confirmed(0x36, NRC_BUSY) != 0)
-            {
-                bb_phase(BB_PHASE_FAILED);
-                halt();
-            }
-            bb_phase(BB_PHASE_ERASE_78);
-            const int erase_rc = flash_erase_block(FLASH_ERASE_BLOCKS[i].base);
-            if (erase_rc != 0)
-            {
-                send_flash_failure(erase_rc);
-                halt();
-            }
+            continue;
+        }
+        bb_set(BB_W_ADDR, FLASH_ERASE_BLOCKS[i].base);
+        if (send_nrc_confirmed(0x36, NRC_BUSY) != 0)
+        {
+            bb_phase(BB_PHASE_FAILED);
+            halt();
+        }
+        bb_phase(BB_PHASE_ERASE_78);
+        const int erase_rc = flash_erase_block(FLASH_ERASE_BLOCKS[i].base);
+        if (erase_rc != 0)
+        {
+            send_flash_failure(erase_rc);
+            halt();
         }
     }
     if (mode == SBL_MODE_ERASE)
@@ -698,9 +686,7 @@ void sbl_main(void)
 
         if (sid == 0x37)
         {
-            const int complete = (mode == SBL_MODE_ERASE)   ? 1
-                                 : (mode == SBL_MODE_PROBE) ? (dest > start)
-                                                            : (dest >= FLASH_END);
+            const int complete = (mode == SBL_MODE_ERASE) ? 1 : (dest >= FLASH_END);
             if (complete)
             {
                 flash_shutdown();
