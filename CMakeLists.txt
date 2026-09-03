@@ -44,7 +44,9 @@ endif()
 # a library wants the library, not our GUI - and its own Dear ImGui target would
 # collide with ours - so default them off unless we are the top-level project.
 option(MX5RW_BUILD_GUI "Build the mx5rw GUI (Windows, Dear ImGui + Direct3D 11)" ${MX5RW_TOP_LEVEL})
-option(MX5RW_BUILD_CLI "Build the optional mx5rw_cli terminal tool" ${MX5RW_TOP_LEVEL})
+# The CLI is opt-in even when we are top-level: the GUI is the tool people use,
+# and the terminal one is for bench work and scripting.
+option(MX5RW_BUILD_CLI "Build the optional mx5rw_cli terminal tool" OFF)
 
 if(WIN32)
     enable_language(RC)
