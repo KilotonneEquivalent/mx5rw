@@ -82,6 +82,9 @@ private:
     std::string rom_path_;
     std::string rom_summary_;
     bool rom_checksums_ok_ = false;
+    // rom_ has edits that are not in the file yet. They vanish on reload, so
+    // this has to be visible rather than implied.
+    bool rom_dirty_ = false;
     std::string rom_password_;      // the loaded ROM's SecurityAccess salt
     bool rom_password_stock_ = false;
 

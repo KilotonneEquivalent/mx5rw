@@ -339,6 +339,7 @@ void App::load_rom(const std::string& path)
     }
     rom_.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
     rom_path_ = path;
+    rom_dirty_ = false;
     log_.line("loaded %s (%zu bytes)", path.c_str(), rom_.size());
     describe_rom();
 }
@@ -354,6 +355,7 @@ void App::save_rom(const std::string& path)
     f.write(reinterpret_cast<const char*>(rom_.data()), static_cast<std::streamsize>(rom_.size()));
     f.close();
     rom_path_ = path;
+    rom_dirty_ = false;
     log_.line("saved %s (%zu bytes)", path.c_str(), rom_.size());
 }
 
@@ -425,6 +427,7 @@ void App::do_fix_checksums()
     const std::size_t n = canmatik::mx5::correct_checksums(rom_);
     log_.line("fixed %zu checksum(s)", n);
     describe_rom();
+    rom_dirty_ = true;
     set_status(n ? "checksums corrected (not yet saved)" : "nothing to fix");
 }
 
@@ -460,6 +463,7 @@ void App::do_set_key()
     const std::size_t n = canmatik::mx5::correct_checksums(rom_);
     log_.line("checksums re-corrected (%zu)", n);
     describe_rom();
+    rom_dirty_ = true;
     set_status("password changed (not yet saved)");
 }
 
@@ -480,6 +484,7 @@ void App::do_reset_key()
     const std::size_t n = canmatik::mx5::correct_checksums(rom_);
     log_.line("checksums re-corrected (%zu)", n);
     describe_rom();
+    rom_dirty_ = true;
     set_status("password reset (not yet saved)");
 }
 
@@ -815,6 +820,13 @@ void App::draw_rom_panel()
         }
     }
     ImGui::SameLine();
+    ImGui::BeginDisabled(rom_.empty() || rom_path_.empty() || !rom_dirty_);
+    if (ImGui::Button(tr("rom.save")))
+    {
+        save_rom(rom_path_);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
     ImGui::BeginDisabled(rom_.empty());
     if (ImGui::Button(tr("rom.saveas")))
     {
@@ -833,6 +845,10 @@ void App::draw_rom_panel()
         return;
     }
     ImGui::TextWrapped("%s", rom_path_.c_str());
+    if (rom_dirty_)
+    {
+        ImGui::TextColored(ImVec4(0.85f, 0.45f, 0.10f, 1.0f), "%s", tr("rom.modified"));
+    }
     if (rom_checksums_ok_)
     {
         ImGui::TextColored(ImVec4(0.55f, 0.78f, 0.55f, 1.0f), "%s", rom_summary_.c_str());

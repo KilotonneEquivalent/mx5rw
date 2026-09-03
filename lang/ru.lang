@@ -20,8 +20,10 @@ ecu.password.help = Соль SecurityAccess, 5 символов.\nОставьт
 
 rom.header = Прошивка
 rom.browse = Открыть...
+rom.save = Сохранить
 rom.saveas = Сохранить как...
 rom.none = файл не загружен
+rom.modified = изменено - ещё не сохранено в файл
 rom.password = пароль
 rom.password.stock = штатный
 rom.password.custom = изменён

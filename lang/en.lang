@@ -21,8 +21,10 @@ ecu.password.help = SecurityAccess salt, 5 characters.\nLeave empty for the stoc
 
 rom.header = ROM
 rom.browse = Browse...
+rom.save = Save
 rom.saveas = Save as...
 rom.none = no image loaded
+rom.modified = edited - not saved to the file yet
 rom.password = password
 rom.password.stock = stock
 rom.password.custom = custom
