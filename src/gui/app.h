@@ -52,6 +52,7 @@ private:
     void load_rom(const std::string& path);
     void save_rom(const std::string& path);
     void describe_rom();
+    void log_bad_checksums();
     void take_pending_rom();
     void take_pending_salt();
     void learn_salt(std::vector<uint8_t> salt);
@@ -63,7 +64,6 @@ private:
 
     void do_read();
     void do_write();
-    void do_validate();
     void do_fix_checksums();
     void do_set_key();
     void do_reset_key();

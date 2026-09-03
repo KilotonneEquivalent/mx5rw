@@ -342,6 +342,7 @@ void App::load_rom(const std::string& path)
     rom_dirty_ = false;
     log_.line("loaded %s (%zu bytes)", path.c_str(), rom_.size());
     describe_rom();
+    log_bad_checksums();
 }
 
 void App::save_rom(const std::string& path)
@@ -386,13 +387,8 @@ void App::describe_rom()
     }
 }
 
-void App::do_validate()
+void App::log_bad_checksums()
 {
-    if (rom_.empty())
-    {
-        log_.line("no ROM loaded");
-        return;
-    }
     const auto entries = canmatik::mx5::checksum_entries(rom_);
     std::size_t bad = 0;
     for (const auto& e : entries)
@@ -403,13 +399,9 @@ void App::do_validate()
             log_.line("  %06X-%06X stored %08X computed %08X  MISMATCH", e.start, e.end, e.stored, e.computed);
         }
     }
-    rom_checksums_ok_ = (bad == 0);
-    log_.line("validate: %zu range(s), %zu mismatch(es)%s", entries.size(), bad,
-              bad == 0 ? " - the ECU would accept this image" : "");
-    describe_rom();
-    set_status(tr(bad == 0 ? "status.rom.valid" : "status.rom.invalid"));
+    log_.line("checksums: %zu range(s), %zu mismatch(es)%s", entries.size(), bad,
+              bad == 0 ? " - the ECU would accept this image" : " - correct them before writing");
 }
-
 void App::do_fix_checksums()
 {
     if (rom_.empty())
@@ -886,16 +878,7 @@ void App::draw_actions_panel()
 
     ImGui::SeparatorText(tr("tools.header"));
     ImGui::BeginDisabled(!idle || rom_.empty());
-    if (ImGui::Button(tr("tools.validate"), ImVec2(half, 0)))
-    {
-        do_validate();
-    }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-    {
-        ImGui::SetTooltip("%s", tr("tools.validate.help"));
-    }
-    ImGui::SameLine();
-    if (ImGui::Button(tr("tools.fix"), ImVec2(half, 0)))
+    if (ImGui::Button(tr("tools.fix"), ImVec2(full, 0)))
     {
         do_fix_checksums();
     }
@@ -1239,6 +1222,7 @@ void App::take_pending_rom()
     }
     pending_ready_.store(false);
     describe_rom();
+    log_bad_checksums();
 }
 
 void App::draw()

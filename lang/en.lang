@@ -35,8 +35,6 @@ rom.checksums.bad = MISMATCH
 rom.ranges = checksum ranges
 
 tools.header = ROM tools
-tools.validate = Check checksums
-tools.validate.help = Recompute every range in the ROM's own checksum table and report the ones that do not match. Changes nothing.
 tools.fix = Fix checksums
 tools.fix.help = Rewrite the stored checksums so they match the data. Needed after editing a ROM, or the ECU rejects it.
 tools.newpassword = new password
@@ -68,8 +66,6 @@ status.verify.mismatch = verify mismatch
 status.waiting.restart = Waiting for the ECU to restart
 status.write.accepted = write accepted (not verified)
 status.write.byhand = Written - verify by hand after an ignition cycle
-status.rom.valid = ROM valid
-status.rom.invalid = ROM has bad checksums
 
 stage.session = Opening a programming session
 stage.counter = Reading the flash counter
