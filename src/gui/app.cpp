@@ -373,11 +373,14 @@ void App::describe_rom()
                   info.checksums_valid ? "all valid" : "MISMATCH");
     rom_summary_ = buf;
 
+    rom_password_.clear();
+    rom_password_stock_ = false;
     if (const auto sec = canmatik::mx5::find_security_block(rom_))
     {
-        std::string salt(sec->salt.begin(), sec->salt.end());
-        log_.line("security block at 0x%05X: salt \"%s\" %s", static_cast<unsigned>(sec->offset), salt.c_str(),
-                  sec->is_stock ? "(stock Mazda key)" : "(custom)");
+        rom_password_.assign(sec->salt.begin(), sec->salt.end());
+        rom_password_stock_ = sec->is_stock;
+        log_.line("security block at 0x%05X: salt \"%s\" %s", static_cast<unsigned>(sec->offset),
+                  rom_password_.c_str(), sec->is_stock ? "(stock Mazda key)" : "(custom)");
     }
 }
 
@@ -423,27 +426,6 @@ void App::do_fix_checksums()
     log_.line("fixed %zu checksum(s)", n);
     describe_rom();
     set_status(n ? "checksums corrected (not yet saved)" : "nothing to fix");
-}
-
-void App::do_show_key()
-{
-    if (rom_.empty())
-    {
-        log_.line("no ROM loaded");
-        return;
-    }
-    const auto sec = canmatik::mx5::find_security_block(rom_);
-    if (!sec)
-    {
-        log_.line("no security block found in this ROM");
-        return;
-    }
-    std::string salt(sec->salt.begin(), sec->salt.end());
-    log_.line("security block at 0x%05X", static_cast<unsigned>(sec->offset));
-    log_.line("  salt: \"%s\"  (%02X %02X %02X %02X %02X)", salt.c_str(), sec->salt[0], sec->salt[1], sec->salt[2],
-              sec->salt[3], sec->salt[4]);
-    log_.line("  lfsr: %02X %02X %02X   %s", sec->lfsr[0], sec->lfsr[1], sec->lfsr[2],
-              sec->is_stock ? "stock Mazda key" : "custom key");
 }
 
 void App::do_set_key()
@@ -769,7 +751,11 @@ void App::do_write()
 void App::draw_device_panel()
 {
     ImGui::SeparatorText(tr("ecu.header"));
-    ImGui::TextDisabled("%s", provider_note_.c_str());
+    // Only worth saying when it is bad news; the working case is just noise.
+    if (!provider_)
+    {
+        ImGui::TextColored(ImVec4(0.90f, 0.70f, 0.35f, 1.0f), "%s", provider_note_.c_str());
+    }
 
     ImGui::BeginDisabled(busy_.load());
     // Refresh sits beside the picker and must stay reachable when the list is
@@ -855,6 +841,21 @@ void App::draw_rom_panel()
     {
         ImGui::TextColored(ImVec4(0.90f, 0.70f, 0.35f, 1.0f), "%s", rom_summary_.c_str());
     }
+
+    // The password is part of what this ROM IS, and knowing it is what stops a
+    // write locking you out of the ECU. It belongs on screen, not behind a button.
+    ImGui::TextDisabled("%s:", tr("rom.password"));
+    ImGui::SameLine();
+    if (rom_password_.empty())
+    {
+        ImGui::TextDisabled("%s", tr("rom.password.none"));
+    }
+    else
+    {
+        ImGui::TextUnformatted(rom_password_.c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("(%s)", tr(rom_password_stock_ ? "rom.password.stock" : "rom.password.custom"));
+    }
 }
 
 void App::draw_actions_panel()
@@ -885,11 +886,6 @@ void App::draw_actions_panel()
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
     {
         ImGui::SetTooltip("%s", tr("tools.fix.help"));
-    }
-
-    if (ImGui::Button(tr("tools.showkey"), ImVec2(full, 0)))
-    {
-        do_show_key();
     }
 
     ImGui::TextUnformatted(tr("tools.newpassword"));
@@ -1088,16 +1084,19 @@ void App::draw_language_picker()
     // a language the person may not know yet, which is the one moment a written
     // label cannot help. Drawn rather than a glyph because the font is loaded
     // with Latin and Cyrillic only - a globe emoji would come out as a box.
-    const float line = ImGui::GetTextLineHeight();
-    const float r = line * 0.42f;
+    // Centre it on the combo's frame height, not the text height: the frame is
+    // taller by two lots of FramePadding, so measuring against the text alone
+    // leaves the globe riding above the box it belongs to.
+    const float frame = ImGui::GetFrameHeight();
+    const float r = ImGui::GetTextLineHeight() * 0.42f;
     const ImVec2 origin = ImGui::GetCursorScreenPos();
-    const ImVec2 centre(origin.x + r + 1.0f, origin.y + line * 0.5f);
+    const ImVec2 centre(origin.x + r + 1.0f, origin.y + frame * 0.5f);
     const ImU32 ink = ImGui::GetColorU32(ImGuiCol_Text);
     ImDrawList* draw = ImGui::GetWindowDrawList();
     draw->AddCircle(centre, r, ink, 0, 1.3f);
     draw->AddLine(ImVec2(centre.x - r, centre.y), ImVec2(centre.x + r, centre.y), ink, 1.1f);
     draw->AddEllipse(centre, ImVec2(r * 0.48f, r), ink, 0.0f, 0, 1.1f);
-    ImGui::Dummy(ImVec2(r * 2.0f + 6.0f, line));
+    ImGui::Dummy(ImVec2(r * 2.0f + 6.0f, frame));
     if (ImGui::IsItemHovered())
     {
         ImGui::SetTooltip("%s", tr("ui.language"));

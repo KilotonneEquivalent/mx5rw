@@ -65,7 +65,6 @@ private:
     void do_write();
     void do_validate();
     void do_fix_checksums();
-    void do_show_key();
     void do_set_key();
     void do_reset_key();
 
@@ -83,6 +82,8 @@ private:
     std::string rom_path_;
     std::string rom_summary_;
     bool rom_checksums_ok_ = false;
+    std::string rom_password_;      // the loaded ROM's SecurityAccess salt
+    bool rom_password_stock_ = false;
 
     std::mutex pending_mu_;
     std::vector<uint8_t> pending_rom_;
