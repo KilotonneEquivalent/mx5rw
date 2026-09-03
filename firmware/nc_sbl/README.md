@@ -19,6 +19,10 @@ bash simcheck.sh
 Needs the `sh2eb-elf-` toolchain. Produces `nc_sbl.bin`; copy it to
 `assets/nc_sbl.bin` to embed it in the host tool.
 
+No toolchain yet? [BUILDING.md](BUILDING.md) has the WSL recipe for miatacc
+(binutils 2.45 + GCC 15.2.0 for `sh2eb-elf`) and for the simulator
+`simcheck.sh` wants.
+
 The build fails if the entry is not at offset 0, or if the image reaches
 `0x1540` — the host places the `*SBL_END` marker there.
 

@@ -27,7 +27,7 @@ Primary `0xFFFF7FC0`, mirror `0xFFFF1FC0`. Boot ROM download state is at
 
 ## 2. Registers
 
-Addresses are fact, from the captured-loader disassembly. Names are inference.
+Names are inference.
 
 HCAN2. Config inherited from the boot ROM. No controller init. MB14 = RX, MB15 = TX.
 IDs `0x7E0` → `0x7E8`, inherited, never set.
