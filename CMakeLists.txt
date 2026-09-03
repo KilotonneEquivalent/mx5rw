@@ -40,8 +40,11 @@ if(MX5RW_TOP_LEVEL AND MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
-option(MX5RW_BUILD_GUI "Build the mx5rw GUI (Windows, Dear ImGui + Direct3D 11)" ON)
-option(MX5RW_BUILD_CLI "Build the optional mx5rw_cli terminal tool" ON)
+# Both executables are mx5rw's own front ends. A host project embedding this as
+# a library wants the library, not our GUI - and its own Dear ImGui target would
+# collide with ours - so default them off unless we are the top-level project.
+option(MX5RW_BUILD_GUI "Build the mx5rw GUI (Windows, Dear ImGui + Direct3D 11)" ${MX5RW_TOP_LEVEL})
+option(MX5RW_BUILD_CLI "Build the optional mx5rw_cli terminal tool" ${MX5RW_TOP_LEVEL})
 
 if(WIN32)
     enable_language(RC)
@@ -207,7 +210,9 @@ if(MX5RW_PLATFORM_TARGET AND TARGET ${MX5RW_PLATFORM_TARGET})
         FetchContent_MakeAvailable(imgui)
 
         # ImGui ships sources, not a CMake target: compile the core plus the two
-        # backends we use into one static library.
+        # backends we use into one static library. Skipped if the host already
+        # defines `imgui` - two targets of one name is a hard CMake error.
+        if(NOT TARGET imgui)
         add_library(imgui STATIC
             "${imgui_SOURCE_DIR}/imgui.cpp"
             "${imgui_SOURCE_DIR}/imgui_draw.cpp"
@@ -221,6 +226,7 @@ if(MX5RW_PLATFORM_TARGET AND TARGET ${MX5RW_PLATFORM_TARGET})
         target_link_libraries(imgui PUBLIC d3d11 dxgi d3dcompiler)
         target_compile_features(imgui PUBLIC cxx_std_20)
         target_compile_options(imgui PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/w>)
+        endif()
 
         # Translations: every lang/*.lang becomes one language inside the binary,
         # so a new language means dropping a file in lang/ and rebuilding.
