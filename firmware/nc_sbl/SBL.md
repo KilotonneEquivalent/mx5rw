@@ -21,9 +21,6 @@ DESTRUCTIVE. A wrong parameter bricks an ECU.
 | `0xFFFF0800` | F-ZTAT erase routine, downloaded |
 | `0xFFFF8000` | loader image, entry at offset 0 |
 
-Black box copies live outside the loader image, its stack, and `0xFFFF0000`–`0xFFFF0FFF`.
-Primary `0xFFFF7FC0`, mirror `0xFFFF1FC0`. Boot ROM download state is at
-`0xFFFFBFB0`–`0xFFFFBFC4`; its stack grows down from `0xFFFFBFA0`.
 
 ## 2. Registers
 

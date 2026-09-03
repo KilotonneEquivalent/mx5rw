@@ -8,10 +8,11 @@ If you already have `~/x-tools/miatacc/bin/sh2eb-elf-gcc`, skip to
 
 ## The toolchain
 
-`miatacc` is a plain GNU cross toolchain for `sh2eb-elf` —
-[github.com/Pugnator/miatacc](https://github.com/Pugnator/miatacc). It is
-binutils plus a C compiler and `libgcc`, and nothing else: the loader is built
-`-nostdlib -nostartfiles` and links only `-lgcc`, so **no libc is needed** and
+`miatacc` is just the local name of a plain GNU cross toolchain for
+`sh2eb-elf` — stock binutils and GCC, nothing patched and nothing to fetch from
+anywhere but the GNU mirrors. It is binutils plus a C compiler and `libgcc`, and
+nothing else: the loader is built `-nostdlib -nostartfiles` and links only
+`-lgcc`, so **no libc is needed** and
 none is installed. newlib appears in the GCC configure line only as
 `--with-newlib --without-headers`, which tells GCC not to expect a hosted libc
 so that `libgcc` can be built at all.
@@ -26,6 +27,9 @@ What the shipped toolchain was built from:
 | multilibs | `m2`, `m2e` — `build.sh` uses `-m2e -mb`, so the `m2e` one |
 | prefix | `~/x-tools/miatacc` |
 | built on | Debian 13 (trixie) under WSL |
+
+Nothing about the loader depends on those choices beyond `sh2eb-elf` itself and
+the `m2e` multilib; any binutils and GCC new enough to build them will do.
 
 ### Prerequisites
 
@@ -59,8 +63,17 @@ looks. Nothing is written outside your home directory and nothing needs `sudo`.
 export PREFIX="$HOME/x-tools/miatacc"
 export TARGET=sh2eb-elf
 export PATH="$PREFIX/bin:$PATH"          # the GCC stage needs the new binutils
+```
+
+The shipped toolchain also carries a name and a bug-report address, which is
+where `miatacc` in `sh2eb-elf-gcc --version` comes from. Both are cosmetic —
+they change strings, not code — so set them to whatever you like, or leave the
+two `--with-pkgversion` / `--with-bugurl` flags out of the commands below
+entirely and get a stock `sh2eb-elf-gcc (GCC) 15.2.0` instead.
+
+```
 export PKGVERSION="miatacc (SH-2E for the Mazda MX-5 NC)"
-export BUGURL="https://github.com/Pugnator/miatacc"
+export BUGURL="https://example.invalid/your-toolchain"
 ```
 
 **binutils** — assembler, linker, objcopy:
