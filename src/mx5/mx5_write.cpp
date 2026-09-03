@@ -620,6 +620,7 @@ Result<void> Mx5Writer::upload_loader(const std::vector<uint8_t>& sbl, const Pro
 Result<void> Mx5Writer::bring_up()
 {
     Mx5Flash flash(channel_, cfg_);
+    flash.set_salts(salts_);
     if (auto r = flash.tester_present(); !r)
     {
         return r;
@@ -628,7 +629,12 @@ Result<void> Mx5Writer::bring_up()
     {
         return r;
     }
-    return flash.unlock();
+    if (auto r = flash.unlock(); !r)
+    {
+        return r;
+    }
+    unlocked_salt_ = flash.unlocked_salt();
+    return {};
 }
 
 WriteReport Mx5Writer::write(const std::vector<uint8_t>& image, const FlashPlan& plan, Progress progress, bool verify)
@@ -733,6 +739,7 @@ WriteReport Mx5Writer::write(const std::vector<uint8_t>& image, const FlashPlan&
     {
         report.reached = WriteStage::Verify;
         Mx5Flash flash(channel_, cfg_);
+        flash.set_salts(salts_);
         if (auto r = flash.tester_present(); !r)
         {
             return fail(WriteStage::Verify, "the ECU stopped answering after the write: " + r.error());
@@ -860,7 +867,7 @@ WriteReport Mx5Writer::write_via_sbl(const std::vector<uint8_t>& image, const st
         {
             return fail(WriteStage::Idle,
                         "this loader carries no differential-flash parameter, so it can only flash from " +
-                            hex(kMinFlashStart) + " — supply our loader, or write the full region",
+                            hex(kMinFlashStart) + " — supply the loader, or write the full region",
                         false);
         }
     }

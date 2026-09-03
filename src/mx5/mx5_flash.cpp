@@ -126,34 +126,56 @@ Result<void> Mx5Flash::unlock()
     cansdk::IsoTpTransport tp(channel_, cfg_);
     cansdk::UdsClient uds(tp);
 
-    auto seed_resp = uds.request(0x27, {0x01});
-    if (!seed_resp)
+    static const std::vector<uint8_t> kStockSalt = {0x4D, 0x61, 0x7A, 0x64, 0x41}; // "MazdA"
+    std::vector<std::vector<uint8_t>> candidates = salts_;
+    if (candidates.empty())
     {
-        return Result<void>::error("requestSeed 27 01: " + seed_resp.error());
+        candidates.push_back({});
     }
-    if (seed_resp->size() < 4)
-    {
-        return Result<void>::error("requestSeed: short seed response");
-    }
-    const std::vector<uint8_t> seed(seed_resp->begin() + 1, seed_resp->begin() + 4);
 
-    std::array<uint8_t, 3> key;
-    if (salt_.empty())
+    std::string last_error;
+    for (std::size_t i = 0; i < candidates.size(); ++i)
     {
-        key = nc_seed_to_key({seed[0], seed[1], seed[2]});
-    }
-    else
-    {
+        // A rejected key spends the seed it was computed from: every attempt
+        // asks for a new one. Some firmware drops the session on a bad key, so
+        // re-enter it once if the second seed request goes unanswered.
+        auto seed_resp = uds.request(0x27, {0x01});
+        if (!seed_resp && i > 0)
+        {
+            (void)uds.request(0x10, {0x85});
+            seed_resp = uds.request(0x27, {0x01});
+        }
+        if (!seed_resp)
+        {
+            return Result<void>::error("requestSeed 27 01: " + seed_resp.error());
+        }
+        if (seed_resp->size() < 4)
+        {
+            return Result<void>::error("requestSeed: short seed response");
+        }
+        const std::array<uint8_t, 3> seed{(*seed_resp)[1], (*seed_resp)[2], (*seed_resp)[3]};
+
+        const std::vector<uint8_t>& salt = candidates[i].empty() ? kStockSalt : candidates[i];
         nckey::Params p;
-        p.salt = salt_;
-        key = nckey::compute_key(p, {seed[0], seed[1], seed[2]});
-    }
+        p.salt = salt;
+        const auto key = nckey::compute_key(p, seed);
 
-    if (auto r = uds.request(0x27, {0x02, key[0], key[1], key[2]}); !r)
-    {
-        return Result<void>::error("sendKey 27 02: " + r.error());
+        auto r = uds.request(0x27, {0x02, key[0], key[1], key[2]});
+        if (r)
+        {
+            unlocked_salt_ = salt;
+            return {};
+        }
+        last_error = "sendKey 27 02: " + r.error();
+        // 0x35 invalidKey: the next candidate may be right. Anything else - 0x36
+        // exceededNumberOfAttempts, 0x37 requiredTimeDelayNotExpired, a timeout -
+        // means stop now, before the ECU locks us out for real.
+        if (r.error().find("NRC 0x35") == std::string::npos)
+        {
+            break;
+        }
     }
-    return {};
+    return Result<void>::error(last_error);
 }
 
 Result<std::vector<uint8_t>> Mx5Flash::read_block(uint32_t address, uint16_t length)

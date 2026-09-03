@@ -53,6 +53,9 @@ private:
     void save_rom(const std::string& path);
     void describe_rom();
     void take_pending_rom();
+    void take_pending_salt();
+    void learn_salt(std::vector<uint8_t> salt);
+    [[nodiscard]] std::vector<std::vector<uint8_t>> key_candidates() const;
 
     void start(const char* what, std::function<void()> work);
     void join_worker();
@@ -86,7 +89,15 @@ private:
     std::string pending_path_;
     std::atomic<bool> pending_ready_{false};
 
-    char ecu_salt_[32] = "";
+    // A password the ECU accepted, or one just written into it, learned on the
+    // worker and applied to the field on the UI thread.
+    std::string pending_salt_;
+    std::atomic<bool> pending_salt_ready_{false};
+
+    // The ECU's SecurityAccess password (the 5-byte salt in its ROM's security
+    // block). MazdA from the factory; remembered across runs, and updated to
+    // whatever the ECU last accepted or was just written with.
+    char ecu_salt_[32] = "MazdA";
     char new_salt_[32] = "";
     bool verify_after_write_ = true;
     bool fix_before_write_ = true;

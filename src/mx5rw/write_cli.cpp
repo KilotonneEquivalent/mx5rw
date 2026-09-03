@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "mx5/mx5_rom.h"
+#include "mx5/mx5_security.h"
 #include "mx5rw/cli_log.h"
 #include "mx5rw/progress.h"
 #include "mx5rw/session.h"
@@ -89,7 +90,9 @@ int usage()
         "  mx5rw write --image <rom.bin> [options] --write\n\n"
         "  --image PATH          the 1 MB ROM to flash (checksums auto-corrected unless --no-checksum-fix)\n"
         "  --device N|NAME       adapter index or name (default: first found)\n"
-        "  --reset               send 11 01 after a successful write. Redundant with our loader (it\n"
+        "  --key S               the ECU's password (the 5-character SecurityAccess salt). Default\n"
+        "                        MazdA; the image's own password is always tried too\n"
+        "  --reset               send 11 01 after a successful write. Redundant with the loader (it\n"
         "                        reboots itself); retained for recovery/diagnostic use\n"
         "  --allow-cal-mismatch  proceed even if the ECU's calibration id differs from the image's\n"
         "  --no-checksum-fix     do NOT auto-correct checksums (the image must already be valid)\n"
@@ -97,7 +100,7 @@ int usage()
         "                        differ from it (faster, less wear).\n"
         "  --write               REQUIRED to actually write. Acknowledges: bench/sacrificial PCM,\n"
         "                        recovery (romdrop over the bench header) staged.\n"
-        "  --postmortem          do NOT write: read the black box our loader left in PCM RAM after a\n"
+        "  --postmortem          do NOT write: read the black box the loader left in PCM RAM after a\n"
         "                        failed write (phase, block, exception, watchdog evidence). Run it\n"
         "                        BEFORE any power cycle — that clears the record. Touches no flash.\n\n"
         "Without --diff, this flashes the whole calibration region (0x2000..end) start to finish.\n"
@@ -111,7 +114,7 @@ int usage()
 
 int cmd_write(int argc, char** argv)
 {
-    std::string image_path, device_sel, diff_path;
+    std::string image_path, device_sel, diff_path, key_salt;
     bool confirm = false, reset = false, allow_cal = false, fix_checksums = true, postmortem = false;
     for (int i = 1; i < argc; ++i)
     {
@@ -124,6 +127,10 @@ int cmd_write(int argc, char** argv)
         else if (a == "--device")
         {
             device_sel = next();
+        }
+        else if (a == "--key")
+        {
+            key_salt = next();
         }
         else if (a == "--reset")
         {
@@ -204,7 +211,7 @@ int cmd_write(int argc, char** argv)
         say("error: the write-SBL was not embedded at build time\n");
         return 1;
     }
-    say("image cal-id: %s    loader: %zu bytes (embedded clean-room SBL)\n",
+    say("image cal-id: %s    loader: %zu bytes (embedded loader)\n",
         image_cal.empty() ? "(unknown)" : image_cal.c_str(), sbl.size());
 
     uint32_t diff_start = canmatik::mx5::kMinFlashStart;
@@ -251,6 +258,23 @@ int cmd_write(int argc, char** argv)
     ecu.set_log([](Severity, const std::string& m) { say("  %s\n", m.c_str()); });
     ecu.set_provider(provider.get());
     ecu.set_trace_dir(".");
+
+    // Keys to try, in order: what --key said (empty = the factory MazdA), then
+    // the password inside the image itself. After a write the ECU uses the
+    // image's, so it has to be a candidate or the read-back can never unlock.
+    {
+        std::vector<std::vector<uint8_t>> salts;
+        salts.emplace_back(key_salt.begin(), key_salt.end());
+        if (const auto block = canmatik::mx5::find_security_block(image))
+        {
+            std::vector<uint8_t> own(block->salt.begin(), block->salt.end());
+            if (own != salts.front())
+            {
+                salts.push_back(std::move(own));
+            }
+        }
+        ecu.set_key_salts(std::move(salts));
+    }
 
     auto found = ecu.devices();
     if (!found)

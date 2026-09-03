@@ -84,9 +84,9 @@ const char* ecu_state_name(EcuState s)
     case EcuState::Silent:
         return "silent — nothing answers (hung, dead, or off)";
     case EcuState::SblParked:
-        return "our loader is parked after a failure and still answering";
+        return "the loader is parked after a failure and still answering";
     case EcuState::SblStreaming:
-        return "our loader is alive and still waiting for data (it did not fail)";
+        return "the loader is alive and still waiting for data (it did not fail)";
     case EcuState::Bootloader:
         return "the boot ROM answers — the loader is gone (reset from outside, or crashed)";
     case EcuState::Application:

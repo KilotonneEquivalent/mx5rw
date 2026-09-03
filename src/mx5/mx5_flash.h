@@ -42,17 +42,29 @@ public:
         return cfg_;
     }
 
-    // SecurityAccess salt. Empty = the stock Mazda key. A non-empty salt is used
-    // as the nckey Params salt, which is how MazdaEdit/Epifan-locked ECUs differ.
+    // SecurityAccess key candidates, tried in order until the ECU accepts one.
+    // A salt is the 5-byte password the ECU keeps in its security block
+    // ("MazdA" from the factory); an empty salt means that stock value. Each
+    // attempt asks for a fresh seed. A lockout NRC (0x36/0x37) stops the search.
     void set_salt(std::vector<uint8_t> salt)
     {
-        salt_ = std::move(salt);
+        salts_.assign(1, std::move(salt));
+    }
+    void set_salts(std::vector<std::vector<uint8_t>> salts)
+    {
+        salts_ = std::move(salts);
+    }
+    // The salt the ECU last accepted; empty until unlock() has succeeded.
+    [[nodiscard]] const std::vector<uint8_t>& unlocked_salt() const
+    {
+        return unlocked_salt_;
     }
 
 private:
     IChannel& channel_;
     cansdk::IsoTpConfig cfg_;
-    std::vector<uint8_t> salt_;
+    std::vector<std::vector<uint8_t>> salts_;
+    std::vector<uint8_t> unlocked_salt_;
 };
 
 } // namespace canmatik::mx5

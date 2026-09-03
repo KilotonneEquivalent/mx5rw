@@ -38,10 +38,22 @@ public:
         trace_dir_ = std::move(dir);
     }
 
-    // SecurityAccess salt for a locked ECU. Empty = the stock Mazda key.
+    // SecurityAccess keys for the ECU, tried in order until one is accepted. A
+    // salt is the 5-byte password in the ROM's security block; empty means the
+    // factory "MazdA". Applies to every operation that opens a session: read,
+    // write, probe, erase, post-mortem.
     void set_key_salt(std::vector<uint8_t> salt)
     {
-        key_salt_ = std::move(salt);
+        key_salts_.assign(1, std::move(salt));
+    }
+    void set_key_salts(std::vector<std::vector<uint8_t>> salts)
+    {
+        key_salts_ = std::move(salts);
+    }
+    // The salt the ECU last accepted; empty until something has unlocked it.
+    [[nodiscard]] const std::vector<uint8_t>& unlocked_salt() const
+    {
+        return unlocked_salt_;
     }
 
     [[nodiscard]] Result<std::vector<DeviceInfo>> devices();
@@ -127,7 +139,8 @@ private:
     std::unique_ptr<IChannel> channel_;
     std::string adapter_label_;
     std::string trace_dir_;
-    std::vector<uint8_t> key_salt_;
+    std::vector<std::vector<uint8_t>> key_salts_;
+    std::vector<uint8_t> unlocked_salt_;
     LogFn log_;
 };
 

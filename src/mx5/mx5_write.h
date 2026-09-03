@@ -112,6 +112,19 @@ public:
         block_size_ = n;
     }
 
+    // SecurityAccess key candidates for the programming session, tried in order
+    // (see Mx5Flash::set_salts). Without this the writer can only open a session
+    // on an ECU that still has the factory password.
+    void set_key_salts(std::vector<std::vector<uint8_t>> salts)
+    {
+        salts_ = std::move(salts);
+    }
+    // The salt the ECU accepted when the session was opened.
+    [[nodiscard]] const std::vector<uint8_t>& unlocked_salt() const
+    {
+        return unlocked_salt_;
+    }
+
 private:
     [[nodiscard]] Result<void> bring_up();
 
@@ -120,6 +133,8 @@ private:
 
     IChannel& channel_;
     cansdk::IsoTpConfig cfg_;
+    std::vector<std::vector<uint8_t>> salts_;
+    std::vector<uint8_t> unlocked_salt_;
     std::size_t block_size_ = 0x400;
     std::size_t resent_blocks_ = 0;
     std::vector<std::string> notes_;

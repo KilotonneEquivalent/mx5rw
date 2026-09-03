@@ -4,6 +4,7 @@
  * See LICENSE.
  */
 
+#include "mx5/mx5_flash.h"
 #include "mx5/mx5_write.h"
 
 #include <cstddef>
@@ -45,6 +46,11 @@ public:
     uint32_t bb_words[canmatik::mx5::kBbWords] = {};
     uint32_t uploaded_mode = 0xFFFFFFFF;
     std::size_t bb_reads = 0;
+
+    // Refuse this many sendKey attempts with 7F 27 35 before accepting one, so a
+    // caller with several key candidates can be seen walking through them.
+    int reject_keys = 0;
+    int keys_seen = 0;
 
     bool sequenced = false;
     uint8_t stale_bsc = 0;
@@ -170,6 +176,12 @@ public:
             if (request_.size() > 1 && request_[1] == 0x01)
             {
                 return std::vector<uint8_t>{0x67, 0x01, 0x5C, 0xBE, 0x79};
+            }
+            ++keys_seen;
+            if (reject_keys > 0)
+            {
+                --reject_keys;
+                return std::vector<uint8_t>{0x7F, 0x27, 0x35}; // invalidKey
             }
             return std::vector<uint8_t>{0x67, 0x02};
         case 0xB1:
@@ -704,6 +716,60 @@ void test_sequenced_stream()
 
 } // namespace
 
+// The 2026-09-03 bench failure: a ROM with a new password was written, and every
+// operation after it kept knocking with the old key - the write path had no
+// notion of a salt at all, and the read path knew only one. Now every session
+// opener takes a list of candidates and walks it on invalidKey.
+void test_key_candidates()
+{
+    const std::vector<uint8_t> mazda = {0x4D, 0x61, 0x7A, 0x64, 0x41};
+    const std::vector<uint8_t> pizda = {'p', 'i', 'z', 'd', 'a'};
+
+    {
+        // First candidate rejected, second accepted: unlock succeeds and reports
+        // which one the ECU took.
+        ScriptedChannel channel;
+        channel.reject_keys = 1;
+        canmatik::mx5::Mx5Flash flash(channel);
+        flash.set_salts({pizda, mazda});
+        const auto r = flash.unlock();
+        expect(static_cast<bool>(r), "a rejected first key must fall through to the next candidate");
+        expect(channel.keys_seen == 2, "exactly two keys must have been offered");
+        expect(flash.unlocked_salt() == mazda, "the accepted salt must be reported");
+    }
+    {
+        // Every candidate rejected: the error is the ECU's, and the walk stops at
+        // the end of the list - it never invents keys or loops.
+        ScriptedChannel channel;
+        channel.reject_keys = 10;
+        canmatik::mx5::Mx5Flash flash(channel);
+        flash.set_salts({pizda, mazda});
+        const auto r = flash.unlock();
+        expect(!r, "with every candidate refused, unlock must fail");
+        expect(r.error().find("NRC 0x35") != std::string::npos, "the failure must carry the ECU's NRC");
+        expect(channel.keys_seen == 2, "only the listed candidates may be tried");
+    }
+    {
+        // No candidates set: the factory key, exactly as before.
+        ScriptedChannel channel;
+        canmatik::mx5::Mx5Flash flash(channel);
+        expect(static_cast<bool>(flash.unlock()), "with nothing configured the stock key must still work");
+        expect(flash.unlocked_salt() == mazda, "the stock salt must be reported as accepted");
+    }
+    {
+        // The writer carries the candidates into its programming session.
+        ScriptedChannel channel;
+        channel.sequenced = true;
+        channel.reject_keys = 1;
+        canmatik::mx5::Mx5Writer writer(channel);
+        writer.set_key_salts({pizda, mazda});
+        const std::vector<uint8_t> image = valid_test_image();
+        (void)writer.write_via_sbl(image, sequenced_test_sbl());
+        expect(channel.keys_seen == 2, "the writer must walk its key candidates when opening the session");
+        expect(writer.unlocked_salt() == mazda, "the writer must report the salt that opened the session");
+    }
+}
+
 int main()
 {
     test_febs_mapping();
@@ -713,6 +779,7 @@ int main()
     test_post_mortem_silent_and_streaming();
     test_loader_error_decoders();
     test_sequenced_stream();
+    test_key_candidates();
     test_erase_failure_staging();
     test_image_size_guard();
     test_block_size_guard();

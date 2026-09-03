@@ -6,6 +6,7 @@
 
 #include "mx5rw/session.h"
 
+#include "mx5/mx5_security.h"
 #include "mx5/mx5_verify.h"
 
 #include <chrono>
@@ -219,7 +220,7 @@ Result<std::vector<uint8_t>> Mx5Session::read_rom(ProgressFn progress)
     }
 
     mx5::Mx5Flash flash(capture, model_->isotp);
-    flash.set_salt(key_salt_);
+    flash.set_salts(key_salts_);
     auto rom = flash.read_rom(
         [&](std::size_t done, std::size_t total)
         {
@@ -233,6 +234,10 @@ Result<std::vector<uint8_t>> Mx5Session::read_rom(ProgressFn progress)
             p.stage = "Reading ROM";
             return progress(p);
         });
+    if (!flash.unlocked_salt().empty())
+    {
+        unlocked_salt_ = flash.unlocked_salt();
+    }
 
     if (auto saved = save_trace_asc(capture, "read", trace_dir_); !saved.path.empty())
     {
@@ -306,6 +311,23 @@ Result<Mx5Session::Verification> Mx5Session::verify_written(const std::vector<ui
     if (!alive)
     {
         return R::error("the ECU did not come back within 30 s; cycle the ignition and read it back by hand");
+    }
+
+    // The ECU now runs the image that was just written, so its password is
+    // whatever that image's security block says - not necessarily what opened
+    // the session before the write. Try the image's salt first, then the rest.
+    if (const auto block = mx5::find_security_block(image))
+    {
+        std::vector<std::vector<uint8_t>> candidates;
+        candidates.emplace_back(block->salt.begin(), block->salt.end());
+        for (const auto& salt : key_salts_)
+        {
+            if (salt != candidates.front())
+            {
+                candidates.push_back(salt);
+            }
+        }
+        key_salts_ = std::move(candidates);
     }
 
     auto rom = read_rom(std::move(progress));
@@ -386,6 +408,7 @@ Result<uint32_t> Mx5Session::flash_counter()
         return Result<uint32_t>::error("not connected");
     }
     mx5::Mx5Writer writer(*channel_, model_->isotp);
+    writer.set_key_salts(key_salts_);
     auto n = writer.read_flash_counter();
     if (n)
     {
@@ -423,6 +446,8 @@ mx5::WriteReport Mx5Session::write_rom(const std::vector<uint8_t>& image, const 
     log(Severity::Info, "live CAN trace: " + live_trace.path);
 
     mx5::Mx5Writer writer(capture, model_->isotp);
+
+    writer.set_key_salts(key_salts_);
     report = writer.write(image, plan,
                           [&](const mx5::WriteProgress& wp)
                           {
@@ -481,6 +506,7 @@ mx5::WriteReport Mx5Session::probe_program(const std::vector<uint8_t>& image, co
 
     CapturingChannel capture(*channel_);
     mx5::Mx5Writer writer(capture, model_->isotp);
+    writer.set_key_salts(key_salts_);
     report = writer.probe_program(image, sbl, address, data,
                                   [&](const mx5::WriteProgress& wp)
                                   {
@@ -529,6 +555,8 @@ mx5::WriteReport Mx5Session::erase_block(const std::vector<uint8_t>& image, cons
     log(Severity::Info, "live CAN trace: " + live_trace.path);
 
     mx5::Mx5Writer writer(capture, model_->isotp);
+
+    writer.set_key_salts(key_salts_);
     report = writer.erase_block(image, sbl, block,
                                 [&](const mx5::WriteProgress& wp)
                                 {
@@ -579,12 +607,12 @@ mx5::WriteReport Mx5Session::write_rom_via_sbl(const std::vector<uint8_t>& image
                                                             : std::string("DIFFERENTIAL flash (") + span + ")";
     if (sbl_override.empty())
     {
-        log(Severity::Warning, "WRITE via SBL: " + what + ", our clean-room loader");
+        log(Severity::Info, "write: " + what);
     }
     else
     {
-        log(Severity::Warning, "WRITE via SBL: " + what + ", INJECTED loader (" + std::to_string(sbl.size()) +
-                                   " bytes) — NOT the embedded clean-room SBL");
+        log(Severity::Warning, "write: " + what + ", injected loader (" + std::to_string(sbl.size()) +
+                                   " bytes), not the embedded one");
     }
 
     CapturingChannel capture(*channel_);
@@ -600,6 +628,8 @@ mx5::WriteReport Mx5Session::write_rom_via_sbl(const std::vector<uint8_t>& image
     log(Severity::Info, "live CAN trace: " + live_trace.path);
 
     mx5::Mx5Writer writer(capture, model_->isotp);
+
+    writer.set_key_salts(key_salts_);
     report = writer.write_via_sbl(
         image, sbl,
         [&](const mx5::WriteProgress& wp)
@@ -615,6 +645,10 @@ mx5::WriteReport Mx5Session::write_rom_via_sbl(const std::vector<uint8_t>& image
             return progress(p);
         },
         start);
+    if (!writer.unlocked_salt().empty())
+    {
+        unlocked_salt_ = writer.unlocked_salt();
+    }
 
     report.capture_path = live_trace.path;
     if (auto finished = capture.finish_live_asc(); finished)
@@ -667,6 +701,7 @@ mx5::PostMortem Mx5Session::post_mortem(const std::vector<uint8_t>& image)
 
     CapturingChannel capture(*channel_);
     mx5::Mx5Writer writer(capture, model_->isotp);
+    writer.set_key_salts(key_salts_);
     pm = writer.post_mortem(image, sbl);
     if (auto saved = save_trace_asc(capture, "flash-postmortem", trace_dir_); !saved.path.empty())
     {

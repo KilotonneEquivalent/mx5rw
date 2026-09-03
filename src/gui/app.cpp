@@ -509,15 +509,15 @@ void App::do_read()
         return;
     }
     const canmatik::DeviceInfo dev = devices_[static_cast<std::size_t>(device_)];
-    const std::vector<uint8_t> salt = salt_bytes(ecu_salt_);
+    const std::vector<std::vector<uint8_t>> salts = key_candidates();
 
     start("Read ROM from ECU",
-          [this, out, dev, salt]()
+          [this, out, dev, salts]()
           {
               canmatik::mx5studio::Mx5Session session;
               session.set_provider(provider_.get());
               session.set_trace_dir(trace_dir());
-              session.set_key_salt(salt);
+              session.set_key_salts(salts);
               session.set_log(
                   [this](Severity s, const std::string& m)
                   {
@@ -570,6 +570,7 @@ void App::do_read()
                   pending_path_ = out;
               }
               pending_ready_.store(true);
+              learn_salt(session.unlocked_salt());
               set_progress(1.0);
               set_status(tr("status.read.done"));
           });
@@ -583,12 +584,12 @@ void App::do_write()
         return;
     }
     const canmatik::DeviceInfo dev = devices_[static_cast<std::size_t>(device_)];
-    const std::vector<uint8_t> salt = salt_bytes(ecu_salt_);
+    const std::vector<std::vector<uint8_t>> salts = key_candidates();
     const bool fix = fix_before_write_;
     const bool verify = verify_after_write_;
 
     start("Write ROM to ECU",
-          [this, dev, salt, fix, verify]()
+          [this, dev, salts, fix, verify]()
           {
               std::vector<uint8_t> image = rom_;
               if (fix)
@@ -613,7 +614,7 @@ void App::do_write()
               canmatik::mx5studio::Mx5Session session;
               session.set_provider(provider_.get());
               session.set_trace_dir(trace_dir());
-              session.set_key_salt(salt);
+              session.set_key_salts(salts);
               session.set_log(
                   [this](Severity s, const std::string& m)
                   {
@@ -714,6 +715,18 @@ void App::do_write()
               }
 
               log_.line("write accepted: %u bytes streamed", static_cast<unsigned>(report.length));
+              // The ECU now boots this image, so its password is whatever the
+              // image's security block says. Remember it, or the next operation
+              // - starting with the verify read below - knocks with the old key.
+              if (const auto block = canmatik::mx5::find_security_block(image))
+              {
+                  std::vector<uint8_t> now(block->salt.begin(), block->salt.end());
+                  if (now != session.unlocked_salt())
+                  {
+                      log_.line("the ECU password is now \"%s\"", std::string(now.begin(), now.end()).c_str());
+                  }
+                  learn_salt(std::move(now));
+              }
               set_progress(1.0);
 
               if (!verify)
@@ -1031,6 +1044,10 @@ void App::load_settings()
         {
             license_accepted_ = line.substr(17) == "1";
         }
+        else if (line.rfind("ecu_password=", 0) == 0)
+        {
+            std::snprintf(ecu_salt_, sizeof(ecu_salt_), "%s", line.substr(13).c_str());
+        }
         else if (line.rfind("language=", 0) == 0)
         {
             const std::string code = line.substr(9);
@@ -1050,6 +1067,7 @@ void App::save_settings()
     std::ofstream f(exe_dir() + "\\mx5rw.ini", std::ios::trunc);
     f << "license_accepted=" << (license_accepted_ ? 1 : 0) << "\n";
     f << "language=" << languages()[current_language()].code << "\n";
+    f << "ecu_password=" << ecu_salt_ << "\n";
 }
 
 void App::draw_language_picker()
@@ -1104,6 +1122,68 @@ void App::draw_license_gate()
     }
 }
 
+// Keys to try, in order: what the field says, then the password inside the
+// loaded ROM, then the factory key. The ROM's own password matters twice:
+// after writing that ROM the ECU uses it, and when the ECU already runs a ROM
+// like the one loaded, the field may simply be out of date.
+std::vector<std::vector<uint8_t>> App::key_candidates() const
+{
+    std::vector<std::vector<uint8_t>> out;
+    const auto add = [&out](std::vector<uint8_t> salt)
+    {
+        if (salt.empty() || std::find(out.begin(), out.end(), salt) != out.end())
+        {
+            return;
+        }
+        out.push_back(std::move(salt));
+    };
+    add(salt_bytes(ecu_salt_));
+    if (!rom_.empty())
+    {
+        if (const auto block = canmatik::mx5::find_security_block(rom_))
+        {
+            add(std::vector<uint8_t>(block->salt.begin(), block->salt.end()));
+        }
+    }
+    add({0x4D, 0x61, 0x7A, 0x64, 0x41}); // MazdA
+    return out;
+}
+
+// Called on the worker. The field belongs to the UI thread, so the value waits
+// in pending_salt_ until draw() picks it up.
+void App::learn_salt(std::vector<uint8_t> salt)
+{
+    if (salt.empty())
+    {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(pending_mu_);
+        pending_salt_.assign(salt.begin(), salt.end());
+    }
+    pending_salt_ready_.store(true);
+}
+
+void App::take_pending_salt()
+{
+    if (!pending_salt_ready_.load())
+    {
+        return;
+    }
+    std::string salt;
+    {
+        std::lock_guard<std::mutex> lock(pending_mu_);
+        salt = pending_salt_;
+    }
+    pending_salt_ready_.store(false);
+    if (salt != ecu_salt_)
+    {
+        std::snprintf(ecu_salt_, sizeof(ecu_salt_), "%s", salt.c_str());
+        log_.line("ECU password field set to \"%s\"", ecu_salt_);
+        save_settings();
+    }
+}
+
 void App::take_pending_rom()
 {
     if (!pending_ready_.load())
@@ -1123,6 +1203,7 @@ void App::take_pending_rom()
 void App::draw()
 {
     take_pending_rom();
+    take_pending_salt();
 
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->WorkPos);
