@@ -1,25 +1,31 @@
 # mx5rw
 
-Read and write the ECU of a Mazda MX-5 NC.
+Read and write the ECU (PCM/ECM) of a Mazda MX-5 NC1/2/3.
+It contains my own implementation of the Secondary Boot Loader.
+It reads the ECU faster than any other tool.
+It can set or reset the password in the ROM, and unlock an ECU whose password is not the stock one (if you know it).
 
 **A failed write can brick the PCM.** Bench work first. Recovery over CAN depends
 on the boot blocks, which this tool never erases.
 
 ## What it does
 
-- read the 1 MB ROM off the ECU in about 40 s, through the loader rather than
-  the ECU's own slow handler, verified against the ROM's own checksum table
+- read the ROM from the ECU, and write it back
 - write a ROM image with a loader that checksums every block
 - validate and correct ROM checksums
 - show, change or reset the SecurityAccess password stored in the ROM
-- unlock an ECU whose password is not the stock one (and you know it)
-- Knows the MazdaEdit password. If you know another tool's password, you can use it to unlock the ECU with this tool.
+- unlock an ECU whose password is not the stock one, if you know it
+- knows the MazdaEdit password, so an ECU locked with that one opens too
 
 ## Requirements
 
-Windows, and a J2534 adapter. The J2534 vendor DLLs are 32-bit, so build 32-bit.
+Windows, and a J2534 adapter.
 
 ## Build
+
+The 32-bit build is on purpose: most J2534 drivers are 32-bit only.
+MSVC or MSYS2 GCC, and CMake, are required. The build is self-contained, so no
+external libraries are needed.
 
 ```
 git clone --recursive https://github.com/petrolhead-electronics/mx5rw
@@ -28,16 +34,14 @@ cmake --build build --config Release
 ```
 
 - `mx5rw.exe` — the GUI, the default tool
-- `mx5rw_cli.exe` — the optional terminal tool (`-DMX5RW_BUILD_CLI=OFF` to skip it)
+- `mx5rw_cli.exe` — the terminal tool, built as well (`-DMX5RW_BUILD_CLI=OFF` to skip it)
 
-## GUI
+## Usage
 
-English and Russian out of the box; a language is one `lang/*.lang` file, baked
-in at build time. The first run shows the licence, which must be accepted once.
+The first run shows the licence; you must accept it once.
 
-Pick an adapter, browse for a ROM, and use the buttons. The log pane shows every
-block written with its checksum; select and copy from it, or read the same text
-from `mx5rw.log` beside the executable. CAN traces are written to `can_dumps\` next to it.
+Pick an adapter, browse for a ROM, and use the buttons.
+CAN traces are written to `can_dumps\` next to the tool.
 
 Writing needs the confirmation checkbox ticked. "Read back and verify after
 writing" is on by default and compares the ECU against the image byte for byte.
@@ -53,11 +57,9 @@ mx5rw_cli set-key   --image rom.bin [--salt S | --lfsr H] --out new.bin
 mx5rw_cli reset-key --image rom.bin --out new.bin
 ```
 
-`read` and `write` write a transcript to `mx5rw-<cmd>-<stamp>.log`.
-
-After a failed write, **do not switch the ignition off**: run `--postmortem`
-first. It reads the record the loader leaves in PCM RAM, which a power cycle
-destroys.
+If, God forbid, you experience a failed write, **do not switch the ignition off**:
+run `--postmortem` first.
+It reads the record the loader leaves in PCM RAM, which a power cycle destroys.
 
 ## The loader
 
