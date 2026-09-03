@@ -7,7 +7,8 @@ on the boot blocks, which this tool never erases.
 
 ## What it does
 
-- read the 1 MB ROM off the ECU, verified against the ROM's own checksum table
+- read the 1 MB ROM off the ECU in about 40 s, through the loader rather than
+  the ECU's own slow handler, verified against the ROM's own checksum table
 - write a ROM image with a loader that checksums every block
 - validate and correct ROM checksums
 - show, change or reset the SecurityAccess password stored in the ROM

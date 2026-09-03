@@ -112,9 +112,9 @@ public:
     /// Wait for the PCM to reboot into the firmware just written, read it back
     /// and compare against `image`.
     ///
-    /// write_rom_via_sbl() cannot verify in-session: the loader has no read
-    /// service, and it resets the ECU into the new firmware when it finishes, so
-    /// the bus goes quiet for a moment. This waits for the ECU to answer again,
+    /// write_rom_via_sbl() cannot verify in-session: the write loader resets the
+    /// ECU into the new firmware when it finishes, so the bus goes quiet for a
+    /// moment, and a read needs its own upload. This waits for the ECU to answer,
     /// then reads (read_rom() checks the dump against the ROM's own checksum
     /// table and re-reads what it condemns) and compares.
     ///

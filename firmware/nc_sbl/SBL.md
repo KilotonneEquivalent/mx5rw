@@ -145,6 +145,7 @@ the initialiser and the patched value is ignored.
 | 1 | probe | none erased. Programs a short run at `start`. |
 | 2 | erase only | erase from `start` up, then stop |
 | 3 | post-mortem | none. No FWE, no download. |
+| 4 | read | none. No FWE, no download. Serves flash back over CAN. |
 
 Mode 1 works because NOR programming only clears 1 → 0: an already-erased region takes
 a program with no erase. It exercises session, security, `34`, upload, `36`, F-ZTAT
@@ -165,8 +166,10 @@ Bad mode = `7F 36 66`.
 
 ## 6. Wire protocol
 
-ISO-TP on `0x7E0` → `0x7E8`. Responses are always single frames, 1–7 bytes. Only RX
-reassembles. Flow control sent on a First Frame is `30 00 00` (ClearToSend, BS 0, STmin 0).
+ISO-TP on `0x7E0` → `0x7E8`. Every response is a single frame, 1–7 bytes, except the
+read service (§6.4), which segments. Flow control sent on a First Frame is `30 00 00`
+(ClearToSend, BS 0, STmin 0); when the loader is the sender it waits for the host's
+Flow Control, honours BS, and ignores STmin — `can_tx` already paces at the bus rate.
 
 ### Erase phase
 
@@ -209,6 +212,40 @@ Incomplete → `7F 37 79`, then halt. A partial write must not reboot (R8).
 After a successful `77`: mode 0 waits for TXACK, arms the WDT in reset mode
 (52 ms), stops kicking, and the PCM boots the new firmware. Mode 2 sends `77`,
 waits for TXACK, then parks — the erased image is intentionally not bootable.
+
+### Read service (mode 4)
+
+```
+23 <a3 a2 a1 a0> <l1 l0>   ->  63 <data>     multi-frame, len 1..0xFF0
+37                          ->  77, then a watchdog reset into the firmware
+anything else               ->  7F <sid> 11
+```
+
+Same request shape as the stock ReadMemoryByAddress, so the host reads it with the
+code it already had. `23` with a bad length or a span past `0x100000` answers
+`7F 23 31`; a short request answers `7F 23 13`.
+
+Why it exists. The stock handler is slow, measured on the bench (read trace,
+2026-09-03 07:22, 1024 blocks):
+
+| | |
+|---|---|
+| `23` request → `7F 23 78` (busy) | 42 ms |
+| busy → `63` data delivered | 166 ms |
+| of which bus time for 1 KB | ~40 ms |
+| per 1 KB block, total | 208 ms |
+
+So ~168 ms of every block is the ECU thinking. It also refuses anything above
+`0x400` with `7F 23 31`, making a full read 1024 round trips: **213 s**.
+
+Flash is memory-mapped at 0, so in here a block is a copy and the bus is the only
+cost left. Measured after the change: **38.1 s for 1 MiB, 26.8 KiB/s** — 5.6x, and
+close enough to the ~40 s of pure ISO-TP bus time that the read is now bus-limited.
+Reading is faster than writing.
+
+Nothing is written: no FWE, no routine download, no erase, no program. A failure
+leaves the loader in RAM, which a power cycle clears — so unlike a write, an
+attempt costs nothing.
 
 ### Post-mortem service
 
@@ -473,7 +510,8 @@ Toolchain `sh2eb-elf-`. Flags `-m2e -mb -Os -ffreestanding -fno-builtin -nostdli
 -nostartfiles`.
 
 `-Os`, not `-O2`: the image must stay below `0x1540` (§4) and `-O2` overran it when the
-block checksum went in. Nothing here is cycle-timed — MMIO is volatile, the FWE wait is
+block checksum went in. The loader is 5072 bytes with the read service in it, leaving
+368 spare. Nothing here is cycle-timed — MMIO is volatile, the FWE wait is
 a coarse poll count — so size wins.
 
 build.sh fails the build if the entry is not `0xFFFF8000` at offset 0, or if the image
@@ -536,3 +574,8 @@ Keep the log and both traces: `mx5rw-write-<stamp>.log`, `flash-sbl-<stamp>.asc`
 
 Rate on the SM2 USB adapter: roughly 2–5 stale blocks per 1016, both directions,
 different addresses every run.
+
+| date | finding |
+|---|---|
+| 2026-09-03 | A full read took 213 s. The trace showed 168 ms of every 208 ms block was the stock `23` handler, not the bus. Mode 4 serves reads from the loader instead: 38.1 s. |
+| 2026-09-03 | romdrop leaves `00 01 FF FE "_WDS"` at `0x0FFB00`; mx5rw leaves it erased. The ECU does not write it - every factory read on the bench has it erased - so it is romdrop's own flash counter, not the car's. The counter a diagnostic tool reads is service `B1 00 B2 00`, which the ECU maintains separately. |

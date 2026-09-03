@@ -2,7 +2,10 @@
 
 Clean-room secondary boot loader for the Mazda NC PCM (Renesas SH7058). Uploaded
 into on-chip RAM at `0xFFFF8000` by the stock download service; it then erases and
-programs the flash. Ships no Denso bytes.
+programs the flash, or reads it back. Ships no Denso bytes.
+
+Reading through the loader takes 38 s for 1 MiB against 213 s through the ECU's own
+handler, and touches nothing: no FWE, no erase.
 
 Full reference — protocol, registers, black box, invariants: **[SBL.md](SBL.md)**.
 
