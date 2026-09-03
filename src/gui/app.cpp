@@ -556,7 +556,7 @@ void App::do_read()
               {
                   log_.line("connect failed: %s", r.error().c_str());
                   set_status(tr("status.connect.failed"));
-                  show_message(tr("msg.read.failed"), r.error());
+                  show_message(tr("msg.read.failed"), r.error(), MsgKind::Problem);
                   return;
               }
               cancellable_.store(true); // a read changes nothing, so stopping it is safe
@@ -575,8 +575,9 @@ void App::do_read()
               {
                   log_.line("read failed: %s", rom.error().c_str());
                   set_status(tr("status.read.failed"));
-                  show_message(tr("msg.read.failed"),
-                               cancel_.load() ? std::string(tr("msg.cancelled")) : describe_failure(rom.error()));
+                  show_message(cancel_.load() ? tr("msg.read.done") : tr("msg.read.failed"),
+                               cancel_.load() ? std::string(tr("msg.cancelled")) : describe_failure(rom.error()),
+                               cancel_.load() ? MsgKind::Info : MsgKind::Problem);
                   return;
               }
               std::ofstream f(out, std::ios::binary);
@@ -599,7 +600,7 @@ void App::do_read()
               learn_salt(session.unlocked_salt());
               set_progress(1.0);
               set_status(tr("status.read.done"));
-              show_message(tr("msg.read.done"), out);
+              show_message(tr("msg.read.done"), out, MsgKind::Info);
           });
 }
 
@@ -660,7 +661,7 @@ void App::do_write()
               {
                   log_.line("connect failed: %s", r.error().c_str());
                   set_status(tr("status.connect.failed"));
-                  show_message(tr("msg.write.failed"), r.error());
+                  show_message(tr("msg.write.failed"), r.error(), MsgKind::Problem);
                   return;
               }
               (void)session.identify_ecu();
@@ -764,7 +765,7 @@ void App::do_write()
                   }
                   session.disconnect();
                   set_status(tr("status.write.failed"));
-                  show_message(tr("msg.write.failed"), describe_failure(report.error));
+                  show_message(tr("msg.write.failed"), describe_failure(report.error), MsgKind::Problem);
                   return;
               }
 
@@ -787,7 +788,7 @@ void App::do_write()
               {
                   session.disconnect();
                   set_status(tr("status.write.accepted"));
-                  show_message(tr("msg.write.done"), tr("msg.write.unverified"));
+                  show_message(tr("msg.write.done"), tr("msg.write.unverified"), MsgKind::Problem);
                   return;
               }
 
@@ -808,13 +809,13 @@ void App::do_write()
               {
                   log_.line("verify failed: %s", verified.error().c_str());
                   set_status(tr("status.write.byhand"));
-                  show_message(tr("msg.write.done"), describe_failure(verified.error()));
+                  show_message(tr("msg.write.done"), describe_failure(verified.error()), MsgKind::Problem);
                   return;
               }
               if (verified->matches)
               {
                   set_status(tr("status.verified"));
-                  show_message(tr("msg.write.done"), tr("msg.write.verified"));
+                  show_message(tr("msg.write.done"), tr("msg.write.verified"), MsgKind::Info);
               }
               else
               {
@@ -822,7 +823,7 @@ void App::do_write()
                   char buf[192];
                   std::snprintf(buf, sizeof(buf), "%s\n%zu byte(s) differ, first at 0x%05X", tr("msg.write.mismatch"),
                                 verified->differing, static_cast<unsigned>(verified->first_difference));
-                  show_message(tr("msg.write.failed"), buf);
+                  show_message(tr("msg.write.failed"), buf, MsgKind::Problem);
               }
           });
 }
@@ -1066,14 +1067,22 @@ void App::draw_actions_panel()
         write_popup_ = false;
     }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    const ImVec4 warn_accent(0.72f, 0.45f, 0.02f, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, warn_accent);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.0f);
     if (ImGui::BeginPopupModal("##write_warning", nullptr,
                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar))
     {
+        ImGui::PushStyleColor(ImGuiCol_Text, warn_accent);
+        ImGui::PushStyleColor(ImGuiCol_Separator, warn_accent);
         ImGui::SeparatorText(tr("warn.title"));
+        ImGui::PopStyleColor(2);
+
         ImGui::PushTextWrapPos(420.0f);
         ImGui::TextUnformatted(tr("warn.body"));
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
+        centred_button_pos(120.0f);
         if (ImGui::Button(tr("warn.ok"), ImVec2(120, 0)))
         {
             ImGui::CloseCurrentPopup();
@@ -1081,6 +1090,8 @@ void App::draw_actions_panel()
         }
         ImGui::EndPopup();
     }
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
 }
 
 void App::draw_progress()
@@ -1378,14 +1389,22 @@ void App::take_pending_salt()
     }
 }
 
-void App::show_message(const std::string& title, const std::string& body)
+void App::show_message(const std::string& title, const std::string& body, MsgKind kind)
 {
     {
         std::lock_guard<std::mutex> lock(message_mu_);
         message_title_ = title;
         message_body_ = body;
+        message_kind_ = kind;
     }
     message_pending_.store(true);
+}
+
+// Put the next button in the middle of the dialog, where every other dialog on
+// this desktop puts it.
+void App::centred_button_pos(float width)
+{
+    ImGui::SetCursorPosX((ImGui::GetWindowSize().x - width) * 0.5f);
 }
 
 void App::draw_message_popup()
@@ -1401,20 +1420,33 @@ void App::draw_message_popup()
     }
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->GetCenter().x, vp->GetCenter().y), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal("##message", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    std::string title, body;
+    MsgKind kind = MsgKind::Info;
     {
-        std::string title, body;
-        {
-            std::lock_guard<std::mutex> lock(message_mu_);
-            title = message_title_;
-            body = message_body_;
-        }
-        ImGui::TextUnformatted(title.c_str());
-        ImGui::Separator();
-        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
+        std::lock_guard<std::mutex> lock(message_mu_);
+        title = message_title_;
+        body = message_body_;
+        kind = message_kind_;
+    }
+    // Amber says "this needs you", green says "this went fine".
+    const ImVec4 accent = kind == MsgKind::Problem ? ImVec4(0.72f, 0.45f, 0.02f, 1.0f)
+                                                   : ImVec4(0.11f, 0.48f, 0.17f, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, accent);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.0f);
+    if (ImGui::BeginPopupModal("##message", nullptr,
+                               ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar))
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, accent);
+        ImGui::PushStyleColor(ImGuiCol_Separator, accent);
+        ImGui::SeparatorText(title.c_str());
+        ImGui::PopStyleColor(2);
+
+        ImGui::PushTextWrapPos(420.0f);
         ImGui::TextUnformatted(body.c_str());
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
+
+        centred_button_pos(120.0f);
         if (ImGui::Button(tr("warn.ok"), ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
         {
             message_open_ = false;
@@ -1422,6 +1454,8 @@ void App::draw_message_popup()
         }
         ImGui::EndPopup();
     }
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
 }
 
 void App::take_pending_rom()

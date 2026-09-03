@@ -59,7 +59,15 @@ private:
     void log_bad_checksums();
     void take_pending_rom();
     void take_pending_salt();
-    void show_message(const std::string& title, const std::string& body);
+    // How a dialog should read at a glance: green when it is just telling you
+    // something went well, amber when it wants you to do something about it.
+    enum class MsgKind
+    {
+        Info,
+        Problem,
+    };
+    void show_message(const std::string& title, const std::string& body, MsgKind kind);
+    static void centred_button_pos(float width);
     void draw_message_popup();
     void learn_salt(std::vector<uint8_t> salt);
     [[nodiscard]] std::vector<std::vector<uint8_t>> key_candidates() const;
@@ -110,6 +118,7 @@ private:
     std::mutex message_mu_;
     std::string message_title_;
     std::string message_body_;
+    MsgKind message_kind_ = MsgKind::Info;
     std::atomic<bool> message_pending_{false};
     bool message_open_ = false;
 
