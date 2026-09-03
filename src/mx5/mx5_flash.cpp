@@ -178,6 +178,45 @@ Result<void> Mx5Flash::unlock()
     return Result<void>::error(last_error);
 }
 
+Mx5Flash::Identity Mx5Flash::identify_ecu()
+{
+    cansdk::IsoTpTransport tp(channel_, cfg_);
+    cansdk::UdsClient uds(tp);
+
+    // Ask by the standard identifiers first, then the Mazda-specific one the
+    // cal-id lives behind. Anything the ECU refuses is simply left blank.
+    const auto text = [&](uint16_t did) -> std::string
+    {
+        auto r = uds.read_data_by_id(did);
+        if (!r)
+        {
+            return {};
+        }
+        const std::vector<uint8_t>& d = *r;
+        const std::size_t off = d.size() >= 2 ? 2 : 0;
+        std::string out;
+        for (std::size_t i = off; i < d.size(); ++i)
+        {
+            if (d[i] >= 0x20 && d[i] < 0x7F)
+            {
+                out.push_back(static_cast<char>(d[i]));
+            }
+        }
+        while (!out.empty() && out.back() == ' ')
+        {
+            out.pop_back();
+        }
+        return out;
+    };
+
+    Identity id;
+    id.vin = text(0xF190);         // ISO 14229 VIN
+    id.part_number = text(0xF187); // system supplier ECU software number
+    id.serial = text(0xF18C);      // ECU serial number
+    id.cal_id = ecu_cal_id();
+    return id;
+}
+
 Result<std::vector<uint8_t>> Mx5Flash::read_block(uint32_t address, uint16_t length)
 {
     cansdk::IsoTpTransport tp(channel_, cfg_);

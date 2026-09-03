@@ -371,6 +371,29 @@ Result<Mx5Session::Verification> Mx5Session::verify_written(const std::vector<ui
     return v;
 }
 
+mx5::Mx5Flash::Identity Mx5Session::identify_ecu()
+{
+    if (!connected())
+    {
+        return {};
+    }
+    mx5::Mx5Flash flash(*channel_, model_->isotp);
+    flash.set_salts(key_salts_);
+    const auto id = flash.identify_ecu();
+    const auto say = [this](const char* what, const std::string& value)
+    {
+        if (!value.empty())
+        {
+            log(Severity::Info, std::string(what) + ": " + value);
+        }
+    };
+    say("ECU VIN", id.vin);
+    say("ECU cal-id", id.cal_id);
+    say("ECU part number", id.part_number);
+    say("ECU serial", id.serial);
+    return id;
+}
+
 Result<int> Mx5Session::engine_rpm()
 {
     if (!connected())
@@ -663,8 +686,7 @@ mx5::WriteReport Mx5Session::write_rom_via_sbl(const std::vector<uint8_t>& image
 
     if (report.ok && report.needs_power_cycle)
     {
-        log(Severity::Warning, "write accepted (ECU answered 77) but NOT yet verified — cycle the ignition so the "
-                               "new firmware boots, then read the ROM back to confirm the bytes");
+        log(Severity::Info, "the firmware was updated, but not verified yet");
     }
     else if (report.ok)
     {

@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "mx5/mx5_flash.h"
 #include "mx5/mx5_model.h"
 #include "mx5/mx5_write.h"
 #include "mx5rw/progress.h"
@@ -79,6 +80,9 @@ public:
     [[nodiscard]] Result<double> battery_voltage();
 
     [[nodiscard]] std::string ecu_cal_id();
+
+    /// Read and log everything the ECU will say about itself.
+    [[nodiscard]] mx5::Mx5Flash::Identity identify_ecu();
 
     [[nodiscard]] mx5::WriteReport write_rom(const std::vector<uint8_t>& image, const mx5::FlashPlan& plan,
                                              ProgressFn progress = {});

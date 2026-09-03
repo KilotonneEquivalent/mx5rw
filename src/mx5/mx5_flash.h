@@ -33,6 +33,18 @@ public:
 
     [[nodiscard]] std::string ecu_cal_id();
 
+    /// Whatever the ECU will say about itself: VIN, calibration and part
+    /// numbers, serial. Recorded in the log so an ECU whose password has been
+    /// lost can still be identified later.
+    struct Identity
+    {
+        std::string vin;
+        std::string cal_id;
+        std::string part_number;
+        std::string serial;
+    };
+    [[nodiscard]] Identity identify_ecu();
+
     using Progress = std::function<bool(std::size_t, std::size_t)>;
 
     [[nodiscard]] Result<std::vector<uint8_t>> read_rom(Progress progress = {});

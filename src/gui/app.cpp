@@ -165,6 +165,27 @@ bool salt_complete(const char* s)
     return true;
 }
 
+// Bands of the single write progress bar, and how long the erase takes. 19 s
+// measured on the bench across repeated full writes (both runs of 2026-09-03);
+// it is only used to animate the bar, never to decide anything.
+constexpr double kEraseBase = 0.10;   // everything before the erase
+constexpr double kProgramBase = 0.40; // erase ends, programming begins
+constexpr double kEraseSeconds = 19.0;
+
+// Turn the transport's wording into something worth putting in a dialog.
+std::string describe_failure(const std::string& err)
+{
+    if (err.find("NRC 0x35") != std::string::npos)
+    {
+        return std::string(tr("msg.badkey")) + "\n\n" + err;
+    }
+    if (err.find("NRC 0x36") != std::string::npos || err.find("NRC 0x37") != std::string::npos)
+    {
+        return std::string(tr("msg.lockout")) + "\n\n" + err;
+    }
+    return err;
+}
+
 std::vector<uint8_t> salt_bytes(const char* text)
 {
     std::vector<uint8_t> out;
@@ -314,6 +335,7 @@ void App::start(const char* what, std::function<void()> work)
     join_worker();
     busy_.store(true);
     cancel_.store(false);
+    cancellable_.store(false);
     progress_.store(0.0);
     action_ = what;
     log_.line("--- %s ---", what);
@@ -534,8 +556,11 @@ void App::do_read()
               {
                   log_.line("connect failed: %s", r.error().c_str());
                   set_status(tr("status.connect.failed"));
+                  show_message(tr("msg.read.failed"), r.error());
                   return;
               }
+              cancellable_.store(true); // a read changes nothing, so stopping it is safe
+              (void)session.identify_ecu();
               set_status(tr("status.reading"));
               auto rom = session.read_rom(
                   [this](const Progress& p)
@@ -545,10 +570,13 @@ void App::do_read()
                       return !cancel_.load();
                   });
               session.disconnect();
+              cancellable_.store(false);
               if (!rom)
               {
                   log_.line("read failed: %s", rom.error().c_str());
                   set_status(tr("status.read.failed"));
+                  show_message(tr("msg.read.failed"),
+                               cancel_.load() ? std::string(tr("msg.cancelled")) : describe_failure(rom.error()));
                   return;
               }
               std::ofstream f(out, std::ios::binary);
@@ -571,6 +599,7 @@ void App::do_read()
               learn_salt(session.unlocked_salt());
               set_progress(1.0);
               set_status(tr("status.read.done"));
+              show_message(tr("msg.read.done"), out);
           });
 }
 
@@ -631,8 +660,10 @@ void App::do_write()
               {
                   log_.line("connect failed: %s", r.error().c_str());
                   set_status(tr("status.connect.failed"));
+                  show_message(tr("msg.write.failed"), r.error());
                   return;
               }
+              (void)session.identify_ecu();
 
               if (auto v = session.battery_voltage(); v)
               {
@@ -646,6 +677,7 @@ void App::do_write()
               log_.line("ECU cal-id: %s", ecu_cal.empty() ? "(unknown)" : ecu_cal.c_str());
 
               const char* program_stage = canmatik::mx5::stage_name(canmatik::mx5::WriteStage::Program);
+              const char* erase_stage = canmatik::mx5::stage_name(canmatik::mx5::WriteStage::Erase);
               std::size_t blocks = 0;
               std::size_t last_done = 0;
 
@@ -654,7 +686,30 @@ void App::do_write()
                   image,
                   [&](const Progress& p)
                   {
-                      set_progress(p.fraction());
+                      // One bar for the whole write: a slice for getting the
+                      // loader in, a slice for the erase (which reports no bytes,
+                      // so the UI thread interpolates it over the measured 19 s),
+                      // and the rest for programming.
+                      if (p.stage == erase_stage)
+                      {
+                          if (!erasing_.exchange(true))
+                          {
+                              erase_started_ms_.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                          std::chrono::steady_clock::now().time_since_epoch())
+                                                          .count());
+                          }
+                          set_progress(kEraseBase);
+                      }
+                      else if (p.stage == program_stage)
+                      {
+                          erasing_.store(false);
+                          set_progress(kProgramBase + (1.0 - kProgramBase) * p.fraction());
+                      }
+                      else
+                      {
+                          erasing_.store(false);
+                          set_progress(kEraseBase * p.fraction());
+                      }
                       set_status(friendly_stage(p.stage));
                       if (p.stage == program_stage && p.done > last_done)
                       {
@@ -709,6 +764,7 @@ void App::do_write()
                   }
                   session.disconnect();
                   set_status(tr("status.write.failed"));
+                  show_message(tr("msg.write.failed"), describe_failure(report.error));
                   return;
               }
 
@@ -731,6 +787,7 @@ void App::do_write()
               {
                   session.disconnect();
                   set_status(tr("status.write.accepted"));
+                  show_message(tr("msg.write.done"), tr("msg.write.unverified"));
                   return;
               }
 
@@ -751,15 +808,21 @@ void App::do_write()
               {
                   log_.line("verify failed: %s", verified.error().c_str());
                   set_status(tr("status.write.byhand"));
+                  show_message(tr("msg.write.done"), describe_failure(verified.error()));
                   return;
               }
               if (verified->matches)
               {
                   set_status(tr("status.verified"));
+                  show_message(tr("msg.write.done"), tr("msg.write.verified"));
               }
               else
               {
                   set_status(tr("status.verify.mismatch"));
+                  char buf[192];
+                  std::snprintf(buf, sizeof(buf), "%s\n%zu byte(s) differ, first at 0x%05X", tr("msg.write.mismatch"),
+                                verified->differing, static_cast<unsigned>(verified->first_difference));
+                  show_message(tr("msg.write.failed"), buf);
               }
           });
 }
@@ -988,6 +1051,15 @@ void App::draw_actions_panel()
     ImGui::PopStyleColor(3);
     ImGui::EndDisabled();
 
+    if (busy_.load() && cancellable_.load())
+    {
+        if (ImGui::Button(tr("action.cancel"), ImVec2(full, 0)))
+        {
+            cancel_.store(true);
+            log_.line("cancelling at the operator's request");
+        }
+    }
+
     if (write_popup_)
     {
         ImGui::OpenPopup("##write_warning");
@@ -1019,7 +1091,17 @@ void App::draw_progress()
         status = status_;
     }
     ImGui::SeparatorText(tr("status.header"));
-    ImGui::ProgressBar(static_cast<float>(progress_.load()), ImVec2(-1, 22));
+    double shown = progress_.load();
+    if (erasing_.load())
+    {
+        const long long now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  std::chrono::steady_clock::now().time_since_epoch())
+                                  .count();
+        const double secs = static_cast<double>(now - erase_started_ms_.load()) / 1000.0;
+        const double done = secs / kEraseSeconds > 1.0 ? 1.0 : secs / kEraseSeconds;
+        shown = kEraseBase + (kProgramBase - kEraseBase) * done;
+    }
+    ImGui::ProgressBar(static_cast<float>(shown), ImVec2(-1, 22));
     if (busy_.load())
     {
         ImGui::Text("%s: %s", action_.c_str(), status.c_str());
@@ -1245,6 +1327,10 @@ std::vector<std::vector<uint8_t>> App::key_candidates() const
     if (salt_complete(ecu_salt_))
     {
         add(salt_bytes(ecu_salt_));
+        // A password typed in full is an instruction, not a hint: try it and
+        // nothing else, so a wrong one fails plainly instead of being papered
+        // over by a fallback that happens to work.
+        return out;
     }
     if (!rom_.empty())
     {
@@ -1292,6 +1378,52 @@ void App::take_pending_salt()
     }
 }
 
+void App::show_message(const std::string& title, const std::string& body)
+{
+    {
+        std::lock_guard<std::mutex> lock(message_mu_);
+        message_title_ = title;
+        message_body_ = body;
+    }
+    message_pending_.store(true);
+}
+
+void App::draw_message_popup()
+{
+    if (message_pending_.exchange(false))
+    {
+        message_open_ = true;
+        ImGui::OpenPopup("##message");
+    }
+    if (!message_open_)
+    {
+        return;
+    }
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->GetCenter().x, vp->GetCenter().y), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (ImGui::BeginPopupModal("##message", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        std::string title, body;
+        {
+            std::lock_guard<std::mutex> lock(message_mu_);
+            title = message_title_;
+            body = message_body_;
+        }
+        ImGui::TextUnformatted(title.c_str());
+        ImGui::Separator();
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
+        ImGui::TextUnformatted(body.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::Spacing();
+        if (ImGui::Button(tr("warn.ok"), ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+        {
+            message_open_ = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+
 void App::take_pending_rom()
 {
     if (!pending_ready_.load())
@@ -1313,6 +1445,7 @@ void App::draw()
 {
     take_pending_rom();
     take_pending_salt();
+    draw_message_popup();
 
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->WorkPos);

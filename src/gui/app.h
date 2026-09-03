@@ -59,6 +59,8 @@ private:
     void log_bad_checksums();
     void take_pending_rom();
     void take_pending_salt();
+    void show_message(const std::string& title, const std::string& body);
+    void draw_message_popup();
     void learn_salt(std::vector<uint8_t> salt);
     [[nodiscard]] std::vector<std::vector<uint8_t>> key_candidates() const;
 
@@ -101,6 +103,21 @@ private:
     // worker and applied to the field on the UI thread.
     std::string pending_salt_;
     std::atomic<bool> pending_salt_ready_{false};
+
+    // A result the worker wants the operator to actually see. Queued here and
+    // opened as a modal by the UI thread: a failure that only reaches the log
+    // scrolls away unnoticed.
+    std::mutex message_mu_;
+    std::string message_title_;
+    std::string message_body_;
+    std::atomic<bool> message_pending_{false};
+    bool message_open_ = false;
+
+    // Erase reports no byte progress, so the bar interpolates over the measured
+    // duration to keep the whole write monotonic.
+    std::atomic<bool> erasing_{false};
+    std::atomic<long long> erase_started_ms_{0};
+    std::atomic<bool> cancellable_{false};
 
     // The ECU's SecurityAccess password (the 5-byte salt in its ROM's security
     // block). MazdA from the factory; remembered across runs, and updated to

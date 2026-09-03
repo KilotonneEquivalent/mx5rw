@@ -84,3 +84,15 @@ log.follow = follow
 log.file = also written to mx5rw.log
 
 ui.language = Language
+
+msg.read.done = Read complete
+msg.read.failed = Read failed
+msg.write.done = Write complete
+msg.write.failed = Write failed
+msg.write.verified = The ECU was read back and matches the image byte for byte.
+msg.write.unverified = The firmware was updated, but not verified. Cycle the ignition and read the ROM back to confirm it.
+msg.write.mismatch = The ECU was read back and does NOT match the image.
+msg.cancelled = Cancelled. Nothing was changed - a read only reads.
+msg.badkey = The ECU refused the password. Check the ECU password field: it must be the password of the firmware currently in the ECU, not the one you are about to write.
+msg.lockout = The ECU is refusing further attempts for now. Switch the ignition off, wait, and try again - repeated wrong keys lock it out.
+action.cancel = Cancel
