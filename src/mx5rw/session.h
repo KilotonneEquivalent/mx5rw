@@ -84,6 +84,29 @@ public:
 
     [[nodiscard]] mx5::PostMortem post_mortem(const std::vector<uint8_t>& image);
 
+    /// Outcome of reading the ECU back after a write and comparing it.
+    struct Verification
+    {
+        bool matches = false;
+        std::size_t differing = 0;
+        std::size_t first_difference = 0;
+        std::vector<uint8_t> readback;
+    };
+
+    /// Wait for the PCM to reboot into the firmware just written, read it back
+    /// and compare against `image`.
+    ///
+    /// write_rom_via_sbl() cannot verify in-session: the loader has no read
+    /// service, and it resets the ECU into the new firmware when it finishes, so
+    /// the bus goes quiet for a moment. This waits for the ECU to answer again,
+    /// then reads (read_rom() checks the dump against the ROM's own checksum
+    /// table and re-reads what it condemns) and compares.
+    ///
+    /// The flash-counter/_WDS unit is excluded: the loader deliberately leaves it
+    /// erased for the ECU to re-stamp, so it never matches the image
+    /// (firmware/nc_sbl/SBL.md section 9).
+    [[nodiscard]] Result<Verification> verify_written(const std::vector<uint8_t>& image, ProgressFn progress = {});
+
     [[nodiscard]] Result<void> ecu_reset();
 
     [[nodiscard]] IChannel* channel()

@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
+#include <thread>
 
 #include "core/paths.h"
 #include "mx5rw/capturing_channel.h"
@@ -99,6 +100,11 @@ void Mx5Session::disconnect()
 
 namespace
 {
+
+// The flash-counter/_WDS unit the loader deliberately leaves erased for the ECU
+// to re-stamp (firmware/nc_sbl/flash.h, FLASH_WDS_START/END).
+constexpr std::size_t kWdsStart = 0xFFB00;
+constexpr std::size_t kWdsEnd = 0xFFB80;
 
 struct TraceSave
 {
@@ -271,6 +277,76 @@ Result<std::vector<uint8_t>> Mx5Session::read_rom(ProgressFn progress)
         log(Severity::Warning, "the dump did not fully verify - compare it against a known image before trusting it");
     }
     return rom;
+}
+
+Result<Mx5Session::Verification> Mx5Session::verify_written(const std::vector<uint8_t>& image, ProgressFn progress)
+{
+    using R = Result<Verification>;
+    if (!connected())
+    {
+        return R::error("not connected");
+    }
+
+    // The loader resets the PCM into the firmware it just wrote, so the first
+    // request after a write always times out. Wait for it to answer again.
+    log(Severity::Info, "waiting for the PCM to reboot into the new firmware");
+    bool alive = false;
+    for (int attempt = 0; attempt < 15; ++attempt)
+    {
+        std::this_thread::sleep_for(std::chrono::seconds(2));
+        if (auto v = battery_voltage(); v)
+        {
+            alive = true;
+            char msg[64];
+            std::snprintf(msg, sizeof(msg), "the ECU is answering again (battery %.2f V)", *v);
+            log(Severity::Info, msg);
+            break;
+        }
+    }
+    if (!alive)
+    {
+        return R::error("the ECU did not come back within 30 s; cycle the ignition and read it back by hand");
+    }
+
+    auto rom = read_rom(std::move(progress));
+    if (!rom)
+    {
+        return R::error(rom.error());
+    }
+
+    Verification v;
+    v.readback = *rom;
+    const std::size_t n = image.size() < rom->size() ? image.size() : rom->size();
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        // The loader never programs the flash-counter/_WDS unit; the ECU
+        // re-stamps it, so it is not evidence of a bad write.
+        if (i >= kWdsStart && i < kWdsEnd)
+        {
+            continue;
+        }
+        if (image[i] != (*rom)[i])
+        {
+            if (v.differing == 0)
+            {
+                v.first_difference = i;
+            }
+            ++v.differing;
+        }
+    }
+    v.matches = (v.differing == 0) && (image.size() == rom->size());
+    if (v.matches)
+    {
+        log(Severity::Info, "VERIFIED: the ECU holds exactly the image that was written");
+    }
+    else
+    {
+        char msg[128];
+        std::snprintf(msg, sizeof(msg), "VERIFY MISMATCH: %zu byte(s) differ, first at 0x%05X", v.differing,
+                      static_cast<unsigned>(v.first_difference));
+        log(Severity::Error, msg);
+    }
+    return v;
 }
 
 Result<int> Mx5Session::engine_rpm()

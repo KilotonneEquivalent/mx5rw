@@ -723,78 +723,31 @@ void App::do_write()
                   return;
               }
 
-              // Our loader resets the PCM into the firmware it just wrote, so the
-              // bus goes quiet for a moment and the first TesterPresent after a
-              // write times out. Wait for the ECU to answer again before reading.
-              session.disconnect();
+              // Waiting for the reboot, reading back and comparing lives in
+              // Mx5Session so the CLI, this GUI and MX-5 Studio all verify the
+              // same way (and all skip the _WDS unit the loader never writes).
               set_progress(0.0);
               set_status(tr("status.waiting.restart"));
-              log_.line("waiting for the PCM to reboot into the new firmware");
-
-              bool alive = false;
-              for (int attempt = 0; attempt < 15 && !cancel_.load(); ++attempt)
+              auto verified = session.verify_written(image,
+                                                     [this](const Progress& p)
+                                                     {
+                                                         set_progress(p.fraction());
+                                                         set_status("Verifying - " + friendly_stage(p.stage));
+                                                         return !cancel_.load();
+                                                     });
+              session.disconnect();
+              if (!verified)
               {
-                  std::this_thread::sleep_for(std::chrono::seconds(2));
-                  if (auto r = session.connect(dev); !r)
-                  {
-                      continue;
-                  }
-                  if (auto v = session.battery_voltage(); v)
-                  {
-                      alive = true;
-                      log_.line("the ECU is answering again (battery %.2f V)", *v);
-                      break;
-                  }
-                  session.disconnect();
-              }
-              if (!alive)
-              {
-                  session.disconnect();
-                  log_.line("the ECU did not come back within 30 s. The write was accepted; cycle the ignition "
-                            "and read the ROM back to confirm it.");
+                  log_.line("verify failed: %s", verified.error().c_str());
                   set_status(tr("status.write.byhand"));
                   return;
               }
-
-              log_.line("verifying: reading the ROM back");
-              set_status(tr("status.verifying"));
-              set_progress(0.0);
-              auto back = session.read_rom(
-                  [this](const Progress& p)
-                  {
-                      set_progress(p.fraction());
-                      set_status("Verifying - " + friendly_stage(p.stage));
-                      return !cancel_.load();
-                  });
-              session.disconnect();
-              if (!back)
+              if (verified->matches)
               {
-                  log_.line("verify read failed: %s", back.error().c_str());
-                  log_.line("the write was accepted; cycle the ignition and read the ROM back by hand");
-                  set_status("written, verify read failed");
-                  return;
-              }
-              std::size_t diff = 0;
-              std::size_t first = 0;
-              for (std::size_t i = 0; i < image.size() && i < back->size(); ++i)
-              {
-                  if (image[i] != (*back)[i])
-                  {
-                      if (diff == 0)
-                      {
-                          first = i;
-                      }
-                      ++diff;
-                  }
-              }
-              if (diff == 0)
-              {
-                  log_.line("VERIFIED: the ECU holds exactly the image that was written");
                   set_status(tr("status.verified"));
               }
               else
               {
-                  log_.line("VERIFY MISMATCH: %zu byte(s) differ, first at 0x%05X", diff, static_cast<unsigned>(first));
                   set_status(tr("status.verify.mismatch"));
               }
           });
