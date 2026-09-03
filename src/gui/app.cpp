@@ -856,10 +856,28 @@ bool App::draw_salt_boxes(const char* id, char* buf)
         }
         ImGui::PushID(i);
         char cell[2] = {buf[i], '\0'};
+        // InputText has no centre alignment, but it starts drawing at
+        // FramePadding.x - so padding by half the width the character does not
+        // fill puts it in the middle of the box. The font is proportional, so
+        // the glyph is measured rather than assumed.
+        const float glyph = ImGui::CalcTextSize(cell).x;
+        float pad = (box - glyph) * 0.5f;
+        // An empty box has no glyph, so half the width on each side would leave
+        // the text area exactly zero wide. That is a degenerate rect, and it
+        // takes the whole frame's draw list with it - the window renders blank.
+        // Always leave room for the caret.
+        const float max_pad = (box - 4.0f) * 0.5f;
+        pad = pad > max_pad ? max_pad : pad;
+        pad = pad > 0.0f ? pad : 0.0f;
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(pad, ImGui::GetStyle().FramePadding.y));
+
         ImGui::SetNextItemWidth(box);
-        if (ImGui::InputText("##c", cell, sizeof(cell),
+        const bool edited =
+            ImGui::InputText("##c", cell, sizeof(cell),
                              ImGuiInputTextFlags_CallbackCharFilter | ImGuiInputTextFlags_AutoSelectAll,
-                             printable_ascii_only))
+                             printable_ascii_only);
+        ImGui::PopStyleVar();
+        if (edited)
         {
             buf[i] = cell[0];
             buf[kSaltLen] = '\0';
