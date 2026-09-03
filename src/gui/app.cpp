@@ -15,6 +15,8 @@
 #include <iterator>
 #include <thread>
 
+// windows.h defines min/max macros that break std::min/std::max.
+#define NOMINMAX
 #include <windows.h>
 
 #include <commdlg.h>
@@ -144,6 +146,23 @@ std::string trace_dir()
     const std::string dir = exe_dir() + "\\can_dumps";
     CreateDirectoryA(dir.c_str(), nullptr);
     return dir;
+}
+
+int printable_ascii_only(ImGuiInputTextCallbackData* data)
+{
+    return (data->EventChar < 0x20 || data->EventChar > 0x7E) ? 1 : 0;
+}
+
+bool salt_complete(const char* s)
+{
+    for (int i = 0; i < 5; ++i)
+    {
+        if (s[i] < 0x20 || s[i] > 0x7E)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 std::vector<uint8_t> salt_bytes(const char* text)
@@ -430,10 +449,10 @@ void App::do_set_key()
         log_.line("no ROM loaded");
         return;
     }
-    const std::string text = new_salt_;
-    if (text.size() != 5)
+    const std::string text = salt_complete(new_salt_) ? std::string(new_salt_, kSaltLen) : std::string();
+    if (text.size() != kSaltLen)
     {
-        log_.line("the new password must be exactly 5 characters (got %zu)", text.size());
+        log_.line("the new password must be exactly %d characters (got %zu)", kSaltLen, text.size());
         set_status("password must be 5 characters");
         return;
     }
@@ -745,6 +764,44 @@ void App::do_write()
           });
 }
 
+bool App::draw_salt_boxes(const char* id, char* buf)
+{
+    bool changed = false;
+    int focus = -1; // box to jump to once a character lands in the one before it
+
+    ImGui::PushID(id);
+    const float box = ImGui::GetFrameHeight();
+    for (int i = 0; i < kSaltLen; ++i)
+    {
+        if (i != 0)
+        {
+            ImGui::SameLine(0.0f, 6.0f);
+        }
+        if (focus == i)
+        {
+            ImGui::SetKeyboardFocusHere();
+        }
+        ImGui::PushID(i);
+        char cell[2] = {buf[i], '\0'};
+        ImGui::SetNextItemWidth(box);
+        if (ImGui::InputText("##c", cell, sizeof(cell),
+                             ImGuiInputTextFlags_CallbackCharFilter | ImGuiInputTextFlags_AutoSelectAll,
+                             printable_ascii_only))
+        {
+            buf[i] = cell[0];
+            buf[kSaltLen] = '\0';
+            changed = true;
+            if (cell[0] != '\0' && i + 1 < kSaltLen)
+            {
+                focus = i + 1; // typing runs left to right without reaching for the mouse
+            }
+        }
+        ImGui::PopID();
+    }
+    ImGui::PopID();
+    return changed;
+}
+
 void App::draw_device_panel()
 {
     ImGui::SeparatorText(tr("ecu.header"));
@@ -794,8 +851,10 @@ void App::draw_device_panel()
     {
         ImGui::SetTooltip("%s", tr("ecu.password.help"));
     }
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-    ImGui::InputText("##ecupassword", ecu_salt_, sizeof(ecu_salt_));
+    if (draw_salt_boxes("ecupassword", ecu_salt_))
+    {
+        save_settings();
+    }
     ImGui::EndDisabled();
 }
 
@@ -888,8 +947,7 @@ void App::draw_actions_panel()
     }
 
     ImGui::TextUnformatted(tr("tools.newpassword"));
-    ImGui::SetNextItemWidth(full);
-    ImGui::InputText("##newpassword", new_salt_, sizeof(new_salt_));
+    (void)draw_salt_boxes("newpassword", new_salt_);
     if (ImGui::Button(tr("tools.set"), ImVec2(half, 0)))
     {
         do_set_key();
@@ -989,26 +1047,49 @@ void App::draw_log()
     ImGui::SameLine();
     ImGui::TextDisabled("%s", tr("log.file"));
 
-    const bool grew = log_.take_dirty();
-    if (grew)
+    if (log_.take_dirty())
     {
         log_cache_ = log_.snapshot();
+        log_lines_ = 1 + std::count(log_cache_.begin(), log_cache_.end(), '\n');
     }
-    // InputTextMultiline owns its own scrolling child window, so follow the tail
-    // by seeding that child's scroll before the widget creates it. FLT_MAX is
-    // clamped to the bottom.
+
+    // Own the scrolling instead of leaving it to InputTextMultiline. Its child
+    // clamps a scroll request against the content size measured LAST frame, so
+    // aiming at the bottom always landed a line short; re-aiming every frame
+    // fixed that but pinned the view, which is why scrolling up did not work.
     //
-    // Every frame while following, not just the frame text arrives: the clamp
-    // uses the content size measured LAST frame, which does not yet include the
-    // line just added. Setting it once therefore stops one line short and stays
-    // there, drifting further behind with every line - which is exactly what it
-    // did. Re-asserting it each frame lands on the real bottom the frame after.
-    if (log_follow_)
-    {
-        ImGui::SetNextWindowScroll(ImVec2(-1.0f, FLT_MAX));
-    }
-    ImGui::InputTextMultiline("##log", log_cache_.data(), log_cache_.size() + 1, ImVec2(-1, -1),
+    // Here the text box is made as tall as the text and put inside our own
+    // scrolling child, so this child does the scrolling and its extent is right
+    // on the frame the line arrives. Selection and Ctrl+C still work because it
+    // is still a read-only InputText.
+    // The child is styled as the text box and the InputText inside it draws no
+    // frame of its own, so the two read as one control.
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
+    ImGui::BeginChild("##logscroll", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
+
+    // Follow only while the reader is at the bottom. Scroll up and the log stops
+    // chasing; scroll back down and it picks up again.
+    const bool at_bottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 2.0f;
+
+    // As tall as the text, but never shorter than the pane: a short log should
+    // fill the box rather than leave it hanging half empty.
+    const float text_h = std::max(ImGui::GetContentRegionAvail().y,
+                               static_cast<float>(log_lines_) * ImGui::GetTextLineHeight() +
+                                   ImGui::GetStyle().FramePadding.y * 2.0f);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::InputTextMultiline("##log", log_cache_.data(), log_cache_.size() + 1, ImVec2(-FLT_MIN, text_h),
                               ImGuiInputTextFlags_ReadOnly);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+
+    if (log_follow_ && at_bottom)
+    {
+        ImGui::SetScrollHereY(1.0f);
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
 }
 
 void App::load_settings()
@@ -1161,7 +1242,10 @@ std::vector<std::vector<uint8_t>> App::key_candidates() const
         }
         out.push_back(std::move(salt));
     };
-    add(salt_bytes(ecu_salt_));
+    if (salt_complete(ecu_salt_))
+    {
+        add(salt_bytes(ecu_salt_));
+    }
     if (!rom_.empty())
     {
         if (const auto block = canmatik::mx5::find_security_block(rom_))

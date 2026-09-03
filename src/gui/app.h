@@ -27,6 +27,9 @@ void apply_theme();
 class App
 {
 public:
+    // The SecurityAccess salt is five bytes in the ROM's security block.
+    static constexpr int kSaltLen = 5;
+
     App();
     ~App();
 
@@ -39,6 +42,7 @@ public:
 private:
     void draw_license_gate();
     void draw_language_picker();
+    bool draw_salt_boxes(const char* id, char* buf);
     void draw_device_panel();
     void draw_rom_panel();
     void draw_actions_panel();
@@ -101,8 +105,10 @@ private:
     // The ECU's SecurityAccess password (the 5-byte salt in its ROM's security
     // block). MazdA from the factory; remembered across runs, and updated to
     // whatever the ECU last accepted or was just written with.
-    char ecu_salt_[32] = "MazdA";
-    char new_salt_[32] = "";
+    // Exactly five bytes, so the buffers hold five characters and a terminator:
+    // the salt occupies five bytes in the ROM's security block, no more.
+    char ecu_salt_[kSaltLen + 1] = "MazdA";
+    char new_salt_[kSaltLen + 1] = "";
     bool verify_after_write_ = true;
     bool fix_before_write_ = true;
     bool confirm_write_ = false;
@@ -117,6 +123,7 @@ private:
     std::string action_;
     bool log_follow_ = true;
     std::string log_cache_;
+    int log_lines_ = 1;
 
     bool license_accepted_ = false;
     bool license_checkbox_ = false;

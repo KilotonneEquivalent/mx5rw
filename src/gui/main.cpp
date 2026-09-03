@@ -6,6 +6,8 @@
 
 #include <d3d11.h>
 #include <tchar.h>
+// windows.h defines min/max macros that break std::min/std::max.
+#define NOMINMAX
 #include <windows.h>
 
 #include <string>

@@ -16,7 +16,7 @@ ecu.adapter = Адаптер J2534
 ecu.refresh = Обновить
 ecu.none = адаптер не найден
 ecu.password = Пароль ЭБУ
-ecu.password.help = Соль SecurityAccess, 5 символов.\nОставьте пустым для штатного ключа Mazda.
+ecu.password.help = Соль SecurityAccess: ровно 5 печатных ASCII-символов.\nОставьте пустым для штатного ключа Mazda.
 
 rom.header = Прошивка
 rom.browse = Открыть...

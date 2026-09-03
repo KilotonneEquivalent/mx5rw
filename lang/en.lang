@@ -17,7 +17,7 @@ ecu.adapter = J2534 adapter
 ecu.refresh = Refresh
 ecu.none = no adapter found
 ecu.password = ECU password
-ecu.password.help = SecurityAccess salt, 5 characters.\nLeave empty for the stock Mazda key.
+ecu.password.help = SecurityAccess salt: exactly 5 printable ASCII characters.\nLeave empty for the stock Mazda key.
 
 rom.header = ROM
 rom.browse = Browse...
