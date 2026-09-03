@@ -260,6 +260,26 @@ bool sbl_speaks_seq(const std::vector<uint8_t>& sbl)
     return std::equal(std::begin(kSeq), std::end(kSeq), sbl.begin() + static_cast<std::ptrdiff_t>(at + 12));
 }
 
+int sbl_mode(const std::vector<uint8_t>& sbl)
+{
+    static constexpr std::size_t kMagicLen = 4;
+    const std::size_t i = find_sbl_params(sbl);
+    if (i == std::string::npos || i + kMagicLen + 8 > sbl.size())
+    {
+        return -1;
+    }
+    const std::size_t at = i + kMagicLen + 4;
+    return static_cast<int>((uint32_t(sbl[at]) << 24) | (uint32_t(sbl[at + 1]) << 16) | (uint32_t(sbl[at + 2]) << 8) |
+                            sbl[at + 3]);
+}
+
+bool sbl_mode_touches_flash(const std::vector<uint8_t>& sbl)
+{
+    const int mode = sbl_mode(sbl);
+    // Anything we do not recognise is treated as dangerous.
+    return mode != 3 && mode != 4;
+}
+
 bool patch_sbl_start(std::vector<uint8_t>& sbl, uint32_t start, uint32_t mode)
 {
     static constexpr std::size_t kMagicLen = 4;
@@ -587,10 +607,14 @@ Result<void> Mx5Writer::upload_loader(const std::vector<uint8_t>& sbl, const Pro
         return Result<void>::error("SBL is " + std::to_string(sbl.size()) +
                                    " bytes, larger than the 0x1800 boot block");
     }
-    if (sbl == embedded_sbl())
+    // Guard on what the loader will DO, not on which blob it is: a loader
+    // patched to write, probe or erase starts erasing on its final upload
+    // frame, and this path has no business running one. Post-mortem and read
+    // never raise FWE, so they are welcome here.
+    if (sbl_mode_touches_flash(sbl))
     {
-        return Result<void>::error("upload_loader() cannot run the embedded write/erase SBL — it starts erasing "
-                                   "on its final upload frame; use write_via_sbl() instead");
+        return Result<void>::error("upload_loader() will not run a loader in a flash-touching mode (mode " +
+                                   std::to_string(sbl_mode(sbl)) + "); use write_via_sbl() instead");
     }
     if (block_size_ != kLoaderBlockSize)
     {

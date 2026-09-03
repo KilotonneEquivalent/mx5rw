@@ -16,7 +16,8 @@
 namespace canmatik::mx5
 {
 
-[[nodiscard]] std::vector<uint8_t> embedded_read_sbl();
+/// The loader mode that serves flash back over CAN and touches nothing else.
+inline constexpr uint32_t kSblModeRead = 4;
 
 class Mx5FastReader
 {
@@ -32,11 +33,20 @@ public:
         block_size_ = n;
     }
 
+    /// SecurityAccess keys, tried in order, exactly as Mx5Flash uses them.
+    void set_key_salts(std::vector<std::vector<uint8_t>> salts)
+    {
+        salts_ = std::move(salts);
+    }
+
 private:
     IChannel& channel_;
     std::vector<uint8_t> sbl_;
     cansdk::IsoTpConfig cfg_;
-    uint16_t block_size_ = 0x800;
+    std::vector<std::vector<uint8_t>> salts_;
+    // The loader will serve up to 0xFF0 in one ISO-TP message; the stock 23
+    // handler refuses anything over 0x400, which is half the reason it is slow.
+    uint16_t block_size_ = 0x0FF0;
 };
 
 } // namespace canmatik::mx5

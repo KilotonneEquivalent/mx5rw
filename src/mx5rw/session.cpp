@@ -21,6 +21,7 @@
 #include <exception>
 
 #include "mx5/mx5_flash.h"
+#include "mx5/mx5_readfast.h"
 
 #include "cansdk/isotp.h"
 #include "cansdk/uds_client.h"
@@ -217,6 +218,46 @@ Result<std::vector<uint8_t>> Mx5Session::read_rom(ProgressFn progress)
     if (drained > 0)
     {
         log(Severity::Info, "read: drained " + std::to_string(drained) + " stale frame(s) before starting");
+    }
+
+    // Prefer the loader: the stock 23 handler spends ~168 ms of every 208 ms
+    // block thinking, which is most of the three and a half minutes a full read
+    // used to take. In read mode the loader raises no FWE and erases nothing,
+    // so the only cost of trying is the upload - and if that fails the ECU is
+    // untouched and the stock read still works.
+    const std::vector<uint8_t> loader = mx5::embedded_sbl();
+    if (!loader.empty())
+    {
+        mx5::Mx5FastReader fast(capture, loader, model_->isotp);
+        fast.set_key_salts(key_salts_);
+        auto quick = fast.read_rom(
+            [&](std::size_t done, std::size_t total)
+            {
+                if (!progress)
+                {
+                    return true;
+                }
+                Progress p;
+                p.done = done;
+                p.total = total;
+                p.stage = "Reading ROM";
+                return progress(p);
+            });
+        if (quick)
+        {
+            const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            char rate[80];
+            std::snprintf(rate, sizeof(rate), " in %.1f s (%.1f KiB/s, via the loader)", secs,
+                          secs > 0 ? (static_cast<double>(quick->size()) / 1024.0) / secs : 0.0);
+            log(Severity::Info, "read complete: " + std::to_string(quick->size()) + " bytes" + rate);
+
+            if (auto saved = save_trace_asc(capture, "read", trace_dir_); !saved.path.empty())
+            {
+                log(Severity::Info, "CAN trace of the read saved to " + saved.path);
+            }
+            return quick;
+        }
+        log(Severity::Warning, "loader read unavailable (" + quick.error() + "); falling back to the stock read");
     }
 
     mx5::Mx5Flash flash(capture, model_->isotp);

@@ -148,6 +148,14 @@ private:
 
 [[nodiscard]] bool patch_sbl_start(std::vector<uint8_t>& sbl, uint32_t start, uint32_t mode = 0);
 
+/// The mode word patched into a loader blob, or -1 if it carries no parameter
+/// block. Modes 0 (write), 1 (probe) and 2 (erase) touch flash; 3 (post-mortem)
+/// and 4 (read) do not.
+[[nodiscard]] int sbl_mode(const std::vector<uint8_t>& sbl);
+
+/// True when the blob is in a mode that can change flash.
+[[nodiscard]] bool sbl_mode_touches_flash(const std::vector<uint8_t>& sbl);
+
 [[nodiscard]] bool sbl_speaks_seq(const std::vector<uint8_t>& sbl);
 
 inline constexpr uint32_t kFlashUnit = 0x80;

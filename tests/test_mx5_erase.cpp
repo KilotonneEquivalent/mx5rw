@@ -477,18 +477,30 @@ void test_live_trace_is_write_through()
 
 void test_read_loader_fails_closed()
 {
-    expect(canmatik::mx5::embedded_read_sbl().empty(),
-           "the write/erase blob must never be exposed as an embedded read loader");
+    using namespace canmatik::mx5;
+
+    // The guard is on what the loader will DO. The embedded blob is mode 0: it
+    // erases on its final upload frame, so the generic upload path must refuse
+    // it however it is dressed up.
+    expect(sbl_mode(embedded_sbl()) == 0, "the embedded loader ships in write mode");
+    expect(sbl_mode_touches_flash(embedded_sbl()), "write mode must be treated as flash-touching");
 
     ScriptedChannel channel;
-    canmatik::mx5::Mx5FastReader reader(channel, canmatik::mx5::embedded_read_sbl());
-    expect(!reader.read_rom(), "fast read without a distinct read-only loader must fail");
-    expect(channel.request_count == 0, "missing read loader must fail before ECU traffic");
+    Mx5Writer writer(channel);
+    expect(!writer.upload_loader(embedded_sbl()), "upload_loader must refuse a flash-touching loader");
+    expect(channel.request_count == 0, "the refusal must come before any ECU traffic");
 
-    canmatik::mx5::Mx5Writer writer(channel);
-    expect(!writer.upload_loader(canmatik::mx5::embedded_sbl()),
-           "generic loader upload must reject the embedded write/erase loader");
-    expect(channel.request_count == 0, "write-loader rejection must occur before ECU traffic");
+    // Patched to read, the same bytes are safe: no FWE, no erase.
+    std::vector<uint8_t> reader_blob = embedded_sbl();
+    expect(patch_sbl_start(reader_blob, kMinFlashStart, kSblModeRead), "the read mode must be patchable");
+    expect(sbl_mode(reader_blob) == 4, "the patched blob must report read mode");
+    expect(!sbl_mode_touches_flash(reader_blob), "read mode must not count as flash-touching");
+
+    // A fast read with no loader at all fails before it says anything.
+    ScriptedChannel empty_channel;
+    Mx5FastReader reader(empty_channel, {});
+    expect(!reader.read_rom(), "a fast read with no loader must fail");
+    expect(empty_channel.request_count == 0, "a missing loader must fail before ECU traffic");
 }
 
 void fill_record(ScriptedChannel& channel, uint32_t source)

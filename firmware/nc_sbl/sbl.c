@@ -155,6 +155,84 @@ static void isotp_send_sf(const uint8_t* data, int n)
     can_tx(f);
 }
 
+/* ------------------------------------------------------------------ *
+ * ISO-TP TX, segmented. Only the read service needs this: every other  *
+ * response the loader sends fits in one frame.                         *
+ *                                                                      *
+ * First Frame, then wait for the host's Flow Control, then Consecutive *
+ * Frames. BS is honoured (another FC is awaited after that many CFs);  *
+ * STmin is not, because can_tx already waits for the mailbox to        *
+ * arbitrate, which paces us at the bus rate. A host that asks us to    *
+ * wait is a host that is not ready, and BS covers that.                *
+ * ------------------------------------------------------------------ */
+static int isotp_send(const uint8_t* data, int n)
+{
+    if (n <= 7)
+    {
+        isotp_send_sf(data, n);
+        return 0;
+    }
+    if (n > 0x0FFF)
+    {
+        return -1; /* a 12-bit length is all a First Frame carries */
+    }
+
+    uint8_t f[8];
+    f[0] = (uint8_t)(0x10u | ((unsigned)n >> 8));
+    f[1] = (uint8_t)n;
+    for (int i = 0; i < 6; i++)
+    {
+        f[2 + i] = data[i];
+    }
+    can_tx(f);
+
+    uint8_t block = 0; /* CFs still allowed before the next Flow Control */
+    int idx = 6;
+    uint8_t sn = 1;
+    while (idx < n)
+    {
+        if (block == 0)
+        {
+            uint8_t fc[8];
+            while (can_rx(fc) != 1)
+            {
+                wdt_service();
+            }
+            if ((fc[0] >> 4) != 0x3)
+            {
+                return -1; /* expected Flow Control */
+            }
+            if ((fc[0] & 0x0F) == 2)
+            {
+                return -1; /* abort */
+            }
+            while ((fc[0] & 0x0F) == 1) /* wait: ask again */
+            {
+                while (can_rx(fc) != 1)
+                {
+                    wdt_service();
+                }
+            }
+            block = fc[1] ? fc[1] : 0xFF; /* BS 0 means send the rest */
+        }
+
+        f[0] = (uint8_t)(0x20u | (sn & 0x0Fu));
+        for (int i = 0; i < 7; i++)
+        {
+            f[1 + i] = (idx + i) < n ? data[idx + i] : 0;
+        }
+        can_tx(f);
+        idx += 7;
+        sn++;
+        if (block != 0xFF)
+        {
+            block--;
+        }
+        wdt_service();
+    }
+    return 0;
+}
+
 static int isotp_send_sf_confirmed(const uint8_t* data, int n)
 {
     uint8_t f[8] = {0};
@@ -379,6 +457,88 @@ volatile const uint32_t g_sbl_params[4] __attribute__((used)) = {
 
 #define SBL_MODE_POSTMORTEM 3u
 
+/* Mode 4, "read": serve the flash back over CAN and touch nothing.
+ *
+ * The stock 23 ReadMemoryByAddress handler is what makes a full read take
+ * three and a half minutes. Measured on the bench (2026-09-03, read trace of
+ * 07:22): 208 ms per 1 KB block, of which only 40 ms is bus time -- the other
+ * 168 ms is the ECU's own handler, which also answers 7F 23 78 (busy) to every
+ * request before it delivers. It refuses anything larger than 0x400 with
+ * 7F 23 31, so the whole megabyte goes in 1024 of those.
+ *
+ * Flash is memory-mapped at 0 on this part, so from in here a block is a memcpy
+ * and the only cost left is the bus. Same request shape as the stock service,
+ * so the host needs no new code:
+ *   23 <a3 a2 a1 a0> <l1 l0>  ->  63 <data>      (multi-frame, up to 0xFF0)
+ *   37                        ->  77, then reset back into the firmware
+ *
+ * Reads only: no FWE, no routine download, no erase, no program. The worst a
+ * failure here can do is leave the loader sitting in RAM, which a power cycle
+ * clears.
+ */
+#define SBL_MODE_READ 4u
+
+#define READ_MAX 0x0FF0u
+
+static void read_serve(void) __attribute__((noreturn));
+static void read_serve(void)
+{
+    static uint8_t buf[8 + READ_MAX];
+
+    send_ack(0x76); /* the final upload frame's positive response */
+
+    for (;;)
+    {
+        const int n = isotp_recv(buf, (int)sizeof(buf));
+        if (n < 1)
+        {
+            continue;
+        }
+        const uint8_t sid = buf[0];
+
+        if (sid == 0x23)
+        {
+            if (n < 7)
+            {
+                send_nrc(0x23, 0x13u); /* incorrectMessageLength */
+                continue;
+            }
+            const uint32_t addr = ((uint32_t)buf[1] << 24) | ((uint32_t)buf[2] << 16) | ((uint32_t)buf[3] << 8) | buf[4];
+            const uint32_t len = ((uint32_t)buf[5] << 8) | buf[6];
+            if (len == 0u || len > READ_MAX || addr > FLASH_END || (addr + len) > FLASH_END)
+            {
+                send_nrc(0x23, NRC_OUT_OF_RANGE);
+                continue;
+            }
+            buf[0] = 0x63;
+            for (uint32_t i = 0; i < len; ++i)
+            {
+                buf[1 + i] = flash_r8(addr + i);
+                if ((i & 0xFFu) == 0u)
+                {
+                    wdt_service();
+                }
+            }
+            if (isotp_send(buf, (int)len + 1) != 0)
+            {
+                /* The host stopped listening mid-message; wait for its next
+                 * request rather than guessing what it wanted. */
+                continue;
+            }
+        }
+        else if (sid == 0x37)
+        {
+            bb_phase(BB_PHASE_DONE);
+            send_ack(0x77);
+            reset_into_new_firmware(); /* nothing was written; this just reboots */
+        }
+        else
+        {
+            send_nrc(sid, 0x11); /* serviceNotSupported */
+        }
+    }
+}
+
 static void postmortem_serve(int live)
 {
     static uint8_t req[16];
@@ -443,6 +603,10 @@ void sbl_main(void)
     if (mode == SBL_MODE_POSTMORTEM)
     {
         postmortem_serve(0);
+    }
+    if (mode == SBL_MODE_READ)
+    {
+        read_serve(); /* reads only: no FWE, no erase; never returns */
     }
     if (mode != SBL_MODE_FULL && mode != SBL_MODE_PROBE && mode != SBL_MODE_ERASE)
     {
