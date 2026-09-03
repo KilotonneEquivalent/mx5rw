@@ -1002,7 +1002,13 @@ void App::draw_log()
     // InputTextMultiline owns its own scrolling child window, so follow the tail
     // by seeding that child's scroll before the widget creates it. FLT_MAX is
     // clamped to the bottom.
-    if (grew && log_follow_)
+    //
+    // Every frame while following, not just the frame text arrives: the clamp
+    // uses the content size measured LAST frame, which does not yet include the
+    // line just added. Setting it once therefore stops one line short and stays
+    // there, drifting further behind with every line - which is exactly what it
+    // did. Re-asserting it each frame lands on the real bottom the frame after.
+    if (log_follow_)
     {
         ImGui::SetNextWindowScroll(ImVec2(-1.0f, FLT_MAX));
     }
@@ -1078,9 +1084,29 @@ void App::draw_language_picker()
     {
         names.push_back(languages()[i].name);
     }
+    // A drawn globe, not the word "Language": the label would have to be read in
+    // a language the person may not know yet, which is the one moment a written
+    // label cannot help. Drawn rather than a glyph because the font is loaded
+    // with Latin and Cyrillic only - a globe emoji would come out as a box.
+    const float line = ImGui::GetTextLineHeight();
+    const float r = line * 0.42f;
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const ImVec2 centre(origin.x + r + 1.0f, origin.y + line * 0.5f);
+    const ImU32 ink = ImGui::GetColorU32(ImGuiCol_Text);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddCircle(centre, r, ink, 0, 1.3f);
+    draw->AddLine(ImVec2(centre.x - r, centre.y), ImVec2(centre.x + r, centre.y), ink, 1.1f);
+    draw->AddEllipse(centre, ImVec2(r * 0.48f, r), ink, 0.0f, 0, 1.1f);
+    ImGui::Dummy(ImVec2(r * 2.0f + 6.0f, line));
+    if (ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip("%s", tr("ui.language"));
+    }
+    ImGui::SameLine();
+
     int cur = current_language();
-    ImGui::SetNextItemWidth(140);
-    if (ImGui::Combo(tr("ui.language"), &cur, names.data(), language_count()))
+    ImGui::SetNextItemWidth(160);
+    if (ImGui::Combo("##language", &cur, names.data(), language_count()))
     {
         set_language(cur);
         save_settings();

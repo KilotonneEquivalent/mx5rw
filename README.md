@@ -1,7 +1,6 @@
 # mx5rw
 
-Read and write the ECU of a Mazda MX-5 NC (Denso PCM, Renesas SH7058), for a car
-you own.
+Read and write the ECU of a Mazda MX-5 NC.
 
 **A failed write can brick the PCM.** Bench work first. Recovery over CAN depends
 on the boot blocks, which this tool never erases.
@@ -12,7 +11,8 @@ on the boot blocks, which this tool never erases.
 - write a ROM image with a loader that checksums every block
 - validate and correct ROM checksums
 - show, change or reset the SecurityAccess password stored in the ROM
-- unlock an ECU whose password is not the stock one
+- unlock an ECU whose password is not the stock one (and you know it)
+- Knows the MazdaEdit password. If you know another tool's password, you can use it to unlock the ECU with this tool.
 
 ## Requirements
 
@@ -25,11 +25,6 @@ git clone --recursive https://github.com/petrolhead-electronics/mx5rw
 cmake -B build -A Win32
 cmake --build build --config Release
 ```
-
-Dear ImGui is fetched at configure time. Everything is statically linked: the
-executables need no runtime redistributable.
-
-Two binaries land in `build/Release`:
 
 - `mx5rw.exe` — the GUI, the default tool
 - `mx5rw_cli.exe` — the optional terminal tool (`-DMX5RW_BUILD_CLI=OFF` to skip it)

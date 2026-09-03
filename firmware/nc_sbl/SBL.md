@@ -1,10 +1,10 @@
 # NC write-SBL — reference
 
-Clean-room secondary boot loader. Mazda NC PCM. Renesas SH7058 / SH-2E, big-endian.
-Ships no Denso bytes.
+Secondary boot loader. Mazda NC PCM. Renesas SH7058 / SH-2E, big-endian.
 
-Uploaded into on-chip RAM at `0xFFFF8000` by the stock `34`/`36` download. PCM jumps
-to offset 0 after the 6th upload frame. From there this code owns the flash.
+Uploaded into on-chip RAM at `0xFFFF8000` by the stock `34`/`36` download. 
+PCM jumps to offset 0 after the 6th upload frame. 
+From there this code owns the flash.
 
 DESTRUCTIVE. A wrong parameter bricks an ECU.
 
@@ -27,7 +27,7 @@ Break one and you lose an ECU or the evidence.
 
 ---
 
-## 2. Memory
+## 2. Memory organization
 
 | Address | Contents |
 |---|---|
