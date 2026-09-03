@@ -5,6 +5,8 @@ It contains my own implementation of the Secondary Boot Loader.
 It reads the ECU faster than any other tool.
 It can set or reset the password in the ROM, and unlock an ECU whose password is not the stock one (if you know it).
 
+![Success!](assets/complete.png)
+
 **A failed write can brick the PCM.** Bench work first. Recovery over CAN depends
 on the boot blocks, which this tool never erases.
 
@@ -17,9 +19,13 @@ on the boot blocks, which this tool never erases.
 - unlock an ECU whose password is not the stock one, if you know it
 - knows the MazdaEdit password, so an ECU locked with that one opens too
 
+![Programming window](assets/programming.png)
+
 ## Requirements
 
 Windows, and a J2534 adapter.
+
+![Verify](assets/verify.png)
 
 ## Build
 
