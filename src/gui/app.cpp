@@ -674,6 +674,15 @@ void App::do_write()
               {
                   log_.line("engine rpm: %d", *rpm);
               }
+              if (const auto block = canmatik::mx5::find_security_block(image))
+              {
+                  const std::string img_pw(block->salt.begin(), block->salt.end());
+                  if (!session.unlocked_salt().empty() &&
+                      img_pw != std::string(session.unlocked_salt().begin(), session.unlocked_salt().end()))
+                  {
+                      log_.line("NOTE: the ECU password changes to \"%s\" when this write finishes", img_pw.c_str());
+                  }
+              }
               const std::string ecu_cal = session.ecu_cal_id();
               log_.line("ECU cal-id: %s", ecu_cal.empty() ? "(unknown)" : ecu_cal.c_str());
 
@@ -1071,6 +1080,19 @@ void App::draw_actions_panel()
 
         ImGui::PushTextWrapPos(420.0f);
         ImGui::TextUnformatted(tr("warn.body"));
+
+        // The image carries its own SecurityAccess password, and after the write
+        // the ECU answers to that one instead. Say so while there is still a
+        // choice: an operator who does not know it cannot get back in.
+        if (!rom_password_.empty() && salt_complete(ecu_salt_) && rom_password_ != std::string(ecu_salt_))
+        {
+            char msg[320];
+            std::snprintf(msg, sizeof(msg), tr("warn.password"), ecu_salt_, rom_password_.c_str());
+            ImGui::Spacing();
+            ImGui::PushStyleColor(ImGuiCol_Text, warn_accent);
+            ImGui::TextUnformatted(msg);
+            ImGui::PopStyleColor();
+        }
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
         centred_button_pos(120.0f);

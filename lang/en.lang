@@ -49,6 +49,7 @@ action.confirm = I understand a failed write can brick this ECU
 
 warn.title = Before you continue
 warn.body = The ECU is about to be erased and rewritten.\n\nDo not close this window.\nDo not switch the ignition off.\nDo not unplug the adapter.\nKeep the battery charged.\n\nIf the write fails, do NOT switch the ignition off: the loader keeps a record in PCM RAM that a power cycle destroys.
+warn.password = This image carries a different password. The ECU answers to "%s" now and to "%s" once the write finishes. Write the new one down: without it you cannot read or write this ECU again.
 warn.ok = OK
 
 status.header = Status
