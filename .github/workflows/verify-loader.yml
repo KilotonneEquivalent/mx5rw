@@ -1,0 +1,95 @@
+# Rebuilds the SH-2 loader from source and checks it against the blob committed
+# at assets/nc_sbl.bin.
+#
+# assets/nc_sbl.bin is a binary in the repository that nothing else can check:
+# the host build only embeds it. This is what makes it auditable — anyone can
+# see that the committed bytes are what firmware/nc_sbl actually compiles to.
+#
+# It is the ONE job that needs the SH-2 cross compiler, which is why it is not
+# part of a release. The toolchain is built once and cached; a cache hit makes
+# the run a couple of minutes, a miss half an hour or so.
+name: Verify the loader blob
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 1 * *'    # monthly, so a silent drift cannot sit forever
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+
+    env:
+      BINUTILS: '2.45'
+      GCC: '15.2.0'
+      PREFIX: ${{ github.workspace }}/x-tools/miatacc
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache the toolchain
+        id: toolchain
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.PREFIX }}
+          key: miatacc-${{ runner.os }}-binutils${{ env.BINUTILS }}-gcc${{ env.GCC }}
+
+      - name: Prerequisites
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        run: sudo apt-get update && sudo apt-get install -y build-essential bison flex texinfo wget xz-utils
+
+      # Same configure lines as BUILDING.md. The pkgversion/bugurl branding is
+      # left off: it changes strings, not code, and nothing here depends on it.
+      - name: Build binutils and GCC for sh2eb-elf
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p src build && cd src
+          wget -q "https://ftp.gnu.org/gnu/binutils/binutils-${BINUTILS}.tar.xz"
+          wget -q "https://ftp.gnu.org/gnu/gcc/gcc-${GCC}/gcc-${GCC}.tar.xz"
+          tar xf "binutils-${BINUTILS}.tar.xz"
+          tar xf "gcc-${GCC}.tar.xz"
+          (cd "gcc-${GCC}" && ./contrib/download_prerequisites)
+
+          cd "${GITHUB_WORKSPACE}/build"
+          mkdir -p binutils && cd binutils
+          "${GITHUB_WORKSPACE}/src/binutils-${BINUTILS}/configure" \
+              --target=sh2eb-elf --prefix="${PREFIX}" --disable-nls --disable-werror
+          make -j"$(nproc)" && make install
+
+          export PATH="${PREFIX}/bin:${PATH}"
+          cd "${GITHUB_WORKSPACE}/build"
+          mkdir -p gcc && cd gcc
+          "${GITHUB_WORKSPACE}/src/gcc-${GCC}/configure" \
+              --target=sh2eb-elf --prefix="${PREFIX}" \
+              --enable-languages=c --with-newlib --without-headers \
+              --with-multilib-list=m2,m2e --with-endian=big \
+              --disable-nls --disable-shared --disable-threads \
+              --disable-libssp --disable-libgomp --disable-libquadmath \
+              --disable-libatomic --disable-werror
+          make -j"$(nproc)" all-gcc
+          make -j"$(nproc)" all-target-libgcc
+          make install-gcc
+          make install-target-libgcc
+
+      - name: Rebuild the loader
+        run: |
+          set -euo pipefail
+          export PATH="${PREFIX}/bin:${PATH}"
+          sh2eb-elf-gcc --version | head -1
+          cd firmware/nc_sbl
+          bash build.sh
+
+      - name: Compare against the committed blob
+        run: |
+          set -euo pipefail
+          built=firmware/nc_sbl/nc_sbl.bin
+          shipped=assets/nc_sbl.bin
+          echo "built:   $(stat -c%s "$built") bytes  $(sha256sum "$built" | cut -d' ' -f1)"
+          echo "shipped: $(stat -c%s "$shipped") bytes  $(sha256sum "$shipped" | cut -d' ' -f1)"
+          if ! cmp -s "$built" "$shipped"; then
+            echo "::error::assets/nc_sbl.bin is not what firmware/nc_sbl compiles to."
+            cmp -l "$built" "$shipped" | head -20 || true
+            exit 1
+          fi
+          echo "The committed loader matches its source."

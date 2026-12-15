@@ -1,0 +1,98 @@
+# mx5rw UI text, Russian.
+language = Русский
+
+app.title = mx5rw - чтение и запись PCM Mazda NC
+
+license.title = Лицензия и риски
+license.intro = mx5rw - свободное ПО под лицензией MIT: используйте, изменяйте, распространяйте. Поставляется без каких-либо гарантий.
+license.contact = Исходный код и вопросы: github.com/petrolhead-electronics/mx5rw
+license.warning = Программа записывает ЭБУ двигателя. Неудачная запись может сделать автомобиль неработоспособным. Вы используете её на свой риск, на своём оборудовании.
+license.accept = Я понимаю риски и принимаю эти условия
+license.continue = Продолжить
+license.quit = Выход
+
+ecu.header = ЭБУ
+ecu.adapter = Адаптер J2534
+ecu.refresh = Обновить
+ecu.none = адаптер не найден
+ecu.password = Пароль ЭБУ
+ecu.password.help = Соль SecurityAccess: ровно 5 печатных ASCII-символов.\nОставьте пустым для штатного ключа Mazda.
+
+rom.header = Прошивка
+rom.browse = Открыть...
+rom.save = Сохранить
+rom.saveas = Сохранить как...
+rom.none = файл не загружен
+rom.modified = изменено - ещё не сохранено в файл
+rom.password = пароль
+rom.password.stock = штатный
+rom.password.custom = изменён
+rom.password.none = блок безопасности не найден
+rom.calid = cal-id
+rom.checksums.ok = все верны
+rom.checksums.bad = НЕ СОВПАДАЮТ
+rom.ranges = диапазонов контрольных сумм
+
+tools.header = Работа с прошивкой
+tools.fix = Исправить суммы
+tools.fix.help = Записать контрольные суммы заново, чтобы они соответствовали данным. Нужно после правки прошивки, иначе ЭБУ её отвергнет.
+tools.newpassword = новый пароль
+tools.set = Задать
+tools.reset = Сбросить на штатный
+
+action.read = Считать прошивку из ЭБУ
+action.write = ЗАПИСАТЬ ПРОШИВКУ В ЭБУ
+action.fixfirst = исправить контрольные суммы перед записью
+action.verify = считать и проверить после записи
+action.confirm = Я понимаю, что неудачная запись может испортить ЭБУ
+
+warn.title = Перед началом
+warn.body = Сейчас ЭБУ будет стёрт и перезаписан.\n\nНе закрывайте это окно.\nНе выключайте зажигание.\nНе отсоединяйте адаптер.\nСледите за зарядом аккумулятора.\n\nЕсли запись прервётся, НЕ выключайте зажигание: загрузчик хранит запись в ОЗУ PCM, которая теряется при отключении питания.
+warn.password = В этом образе другой пароль. Сейчас ЭБУ отвечает на «%s», а после записи будет отвечать на «%s». Запишите новый: без него вы больше не сможете ни считать, ни записать этот ЭБУ.
+warn.ok = ОК
+
+status.header = Состояние
+status.idle = ожидание
+status.connecting = Подключение
+status.connect.failed = Не удалось подключиться
+status.reading = Чтение прошивки
+status.read.failed = Ошибка чтения
+status.read.done = Чтение завершено
+status.writing = Запись
+status.write.failed = ОШИБКА ЗАПИСИ
+status.verifying = Проверка
+status.verified = проверено
+status.verify.mismatch = проверка не совпала
+status.waiting.restart = Ожидание перезапуска ЭБУ
+status.write.accepted = запись принята (не проверена)
+status.write.byhand = Записано - проверьте вручную после цикла зажигания
+
+stage.session = Открытие сеанса программирования
+stage.counter = Чтение счётчика прошивок
+stage.prepare = Запрос загрузки
+stage.bootblock = Загрузка загрузчика
+stage.erase = Стирание флеш-памяти
+stage.program = Запись флеш-памяти
+stage.finalise = Завершение
+stage.verify = Проверка
+stage.done = Готово
+
+log.header = Журнал
+log.copy = Копировать всё
+log.clear = Очистить
+log.follow = следить
+log.file = также пишется в mx5rw.log
+
+ui.language = Язык
+
+msg.read.done = Чтение завершено
+msg.read.failed = Ошибка чтения
+msg.write.done = Запись завершена
+msg.write.failed = Ошибка записи
+msg.write.verified = ЭБУ считан обратно и побайтно совпадает с образом.
+msg.write.unverified = Прошивка обновлена, но не проверена. Выключите и включите зажигание, затем считайте прошивку для проверки.
+msg.write.mismatch = ЭБУ считан обратно и НЕ совпадает с образом.
+msg.cancelled = Отменено. Ничего не изменено - чтение только читает.
+msg.badkey = ЭБУ отклонил пароль. Проверьте поле «Пароль ЭБУ»: нужен пароль прошивки, которая сейчас в ЭБУ, а не той, которую вы записываете.
+msg.lockout = ЭБУ временно отклоняет попытки. Выключите зажигание, подождите и повторите - повторный неверный ключ блокирует доступ.
+action.cancel = Отмена
